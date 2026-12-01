@@ -2,6 +2,11 @@ import { decodeMesh } from './metadata.js';
 import { observeMedia } from './observe.js';
 import { Player, sphere, cinemaScreen, layoutLabel } from './render.js';
 import { StereoResolver, LinkedVideo, waitForFrame, MIN_VR_HEIGHT } from './youtube.js';
+import {
+  getCurrentVideoInfo, fetchAuthorView, fetchSubscriptions, fetchHistory,
+  fetchPlaylistsHub, fetchPlaylistItems, fetchActiveQueue, fetchContinuation
+} from './browse.js';
+import { BROWSE_PAGE_SIZE } from './xr-browse.js';
 import { version } from '../extension/manifest.json';
 import { colors, fontStack } from './theme.js';
 import { seekTarget } from './xr-math.js';
@@ -14,30 +19,46 @@ if (!window.__youtubeWebXRLoaded && window.MediaSource && window.SourceBuffer) {
 }
 
 function install() {
-  let video, source, stereo, spec, ui, loadController;
+  let video, source, stereo, spec, ui, loadController, browseController;
   let generation = 0, entryGeneration = 0, mode = 'auto', busy = false, error = '', status = '';
   let qualities = [], quality = 0, targetQuality = 1080, requestedQuality = 1080, xrSupported = false;
-  let cinemaScale = 1;
+  let cinemaScale = 1, loadedVideoId = '', savedAutonav = null;
   let intendedPlaying = false, restorePlaying = false, started = false, navigating = false, detailsOpen = false;
   let removeVideoListeners = () => {};
   const resolver = new StereoResolver();
   let lastDiagnosticsAt = -Infinity, attachTimer = 0;
+
+  const browse = {
+    open: false, tab: 'subscriptions', channelId: '', authorLabel: '', heading: 'Subscriptions',
+    subTabs: [], activePlaylistId: '', items: [], continuation: '', page: 0,
+    loading: false, error: '', notice: '', currentVideoId: '', version: 0
+  };
+
   try {
     const saved = Number(localStorage.getItem(STORAGE_KEY));
     if (Number.isInteger(saved) && saved > 0 && saved <= 16384) targetQuality = Math.max(MIN_VR_HEIGHT, saved);
     const savedScale = Number(localStorage.getItem(CINEMA_SCALE_KEY));
     if (Number.isFinite(savedScale) && savedScale >= 0.5 && savedScale <= 2.0) cinemaScale = savedScale;
   } catch {}
-  const id = () => new URL(location.href).searchParams.get('v');
+  const id = () => {
+    const u = new URL(location.href);
+    const shorts = u.pathname.match(/^\/shorts\/([\w-]{11})/);
+    return u.searchParams.get('v') || shorts?.[1] || '';
+  };
   const activeVideo = () => (stereo?.unified ? stereo.video : video);
   const state = () => {
     const active = activeVideo();
+    const info = getCurrentVideoInfo();
+    browse.currentVideoId = info.videoId;
     return {
-      title: document.getElementById('movie_player')?.getVideoData?.()?.title || document.title.replace(/ - YouTube$/, ''),
+      title: info.title || 'YouTube WebXR',
+      author: info.author || '',
+      channelId: info.channelId || '',
       time: active?.currentTime || 0, duration: active?.duration || 0, paused: busy ? !intendedPlaying : active?.paused ?? true,
       volume: active?.volume ?? 1, muted: !!active?.muted, playbackRate: active?.playbackRate || 1,
       cinema: !!spec?.cinema, cinemaScale,
-      quality, qualities, requestedQuality, busy, error, status, layout: spec?.layout || 'VR'
+      quality, qualities, requestedQuality, busy, error, status, layout: spec?.layout || 'VR',
+      browse
     };
   };
   const player = new Player(message => { status = message; update(); }, () => finish(), {
@@ -45,6 +66,26 @@ function install() {
     error: e => { error = e.message; status = error; update(); }
   });
   const lookup = observeMedia(() => queueMicrotask(refresh));
+
+  function suppressAutonav(enable) {
+    const mp = document.getElementById('movie_player');
+    if (!mp?.setAutonavState) return;
+    try {
+      if (enable) {
+        if (savedAutonav === null) {
+          const toggle = document.querySelector('.ytp-autonav-toggle-button');
+          const wasOn = typeof mp.getAutonavState === 'function'
+            ? mp.getAutonavState() === 2
+            : toggle?.getAttribute('aria-checked') === 'true';
+          savedAutonav = wasOn ? 2 : 1;
+        }
+        mp.setAutonavState(1);
+      } else if (savedAutonav !== null) {
+        if (savedAutonav === 2) mp.setAutonavState(2);
+        savedAutonav = null;
+      }
+    } catch {}
+  }
 
   function remember() {
     if (!player.session || !quality || mode !== 'auto') return;
@@ -56,16 +97,28 @@ function install() {
       video.currentTime = Math.min(stereo.video.currentTime, Math.max(0, video.duration - 0.01));
     }
   }
+  function clearMediaOnly(message = '') {
+    ++generation;
+    loadController?.abort(); loadController = null;
+    resolver.clear();
+    stereo?.dispose(); stereo = null; spec = null;
+    player.setSource(null);
+    busy = false; quality = 0; qualities = []; error = ''; status = message;
+    update();
+  }
   function finish(resume = true) {
     ++generation; ++entryGeneration;
     const restore = started ? intendedPlaying : restorePlaying;
     const wasUnified = !!stereo?.unified;
     const shouldRestore = busy || !!error || wasUnified;
     syncBackToOriginal();
+    browseController?.abort(); browseController = null;
+    browse.open = false;
     loadController?.abort(); loadController = null;
     resolver.clear();
     stereo?.dispose(); stereo = null; spec = null;
-    busy = false; started = false; quality = 0; error = ''; status = '';
+    busy = false; started = false; quality = 0; loadedVideoId = ''; error = ''; status = '';
+    suppressAutonav(false);
     if (shouldRestore && resume && !navigating && video?.isConnected) {
       if (restore) video.play().catch(() => {}); else video.pause();
     }
@@ -78,10 +131,137 @@ function install() {
     if (busy) { controller.abort(e); return; }
     error = e.message || String(e); status = error; activeVideo()?.pause(); video?.pause(); player.setSource(null); update();
   }
+
+  async function loadBrowseTab(tab, opts = {}) {
+    browseController?.abort();
+    const ctrl = browseController = new AbortController();
+    const info = getCurrentVideoInfo();
+    browse.tab = tab;
+    browse.loading = true;
+    browse.error = '';
+    browse.notice = '';
+    browse.items = [];
+    browse.continuation = '';
+    browse.page = 0;
+    browse.subTabs = [];
+    browse.activePlaylistId = opts.playlistId || '';
+    if (opts.channelId) browse.channelId = opts.channelId;
+    else if (info.channelId && !browse.channelId) browse.channelId = info.channelId;
+    if (opts.authorLabel) browse.authorLabel = opts.authorLabel;
+    else if (info.author && !browse.authorLabel) browse.authorLabel = info.author;
+    browse.heading = tab === 'author' ? (browse.authorLabel || 'Channel')
+      : tab === 'subscriptions' ? 'Subscriptions'
+      : tab === 'history' ? 'History'
+      : opts.playlistTitle || 'Playlists';
+    browse.version++;
+    try {
+      let res;
+      if (tab === 'author') {
+        const targetChannel = opts.channelId || browse.channelId || info.channelId;
+        browse.channelId = targetChannel;
+        res = await fetchAuthorView(targetChannel, opts.params || '', ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        browse.heading = res.title;
+        browse.authorLabel = res.title;
+        browse.channelId = res.channelId;
+        browse.subTabs = res.tabs || [];
+      } else if (tab === 'subscriptions') {
+        res = await fetchSubscriptions(ctrl.signal);
+      } else if (tab === 'history') {
+        res = await fetchHistory(ctrl.signal);
+      } else if (tab === 'playlists') {
+        if (opts.playlistId) {
+          res = opts.isActiveQueue
+            ? await fetchActiveQueue(info.videoId, opts.playlistId, ctrl.signal)
+            : await fetchPlaylistItems(opts.playlistId, ctrl.signal);
+          if (ctrl.signal.aborted) return;
+          browse.heading = res.title || opts.playlistTitle || 'Playlist';
+        } else {
+          res = await fetchPlaylistsHub(info.listId, ctrl.signal);
+        }
+      }
+      if (ctrl.signal.aborted) return;
+      browse.items = res?.items || [];
+      browse.continuation = res?.continuation || '';
+      browse.notice = res?.notice || '';
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      browse.error = e.message || 'Could not load feed.';
+    } finally {
+      if (!ctrl.signal.aborted) {
+        browse.loading = false;
+        browse.version++;
+      }
+    }
+  }
+
+  async function loadMoreBrowse() {
+    if (!browse.continuation || browse.loading) return;
+    const ctrl = browseController || new AbortController();
+    browse.loading = true; browse.version++;
+    try {
+      const res = await fetchContinuation(browse.continuation, ctrl.signal, {
+        fallbackAuthor: browse.tab === 'author' ? browse.authorLabel : '',
+        fallbackChannelId: browse.tab === 'author' ? browse.channelId : ''
+      });
+      if (ctrl.signal.aborted) return;
+      const seen = new Set(browse.items.map(i => i.kind === 'playlist' ? `pl:${i.playlistId}` : `v:${i.videoId}`));
+      const extra = (res.items || []).filter(i => !seen.has(i.kind === 'playlist' ? `pl:${i.playlistId}` : `v:${i.videoId}`));
+      browse.items = [...browse.items, ...extra];
+      browse.continuation = res.continuation || '';
+    } catch (e) {
+      if (!ctrl.signal.aborted) browse.error = e.message || 'Could not load more items.';
+    } finally {
+      if (!ctrl.signal.aborted) { browse.loading = false; browse.version++; }
+    }
+  }
+
+  function openBrowse(tab, opts = {}) {
+    const info = getCurrentVideoInfo();
+    if (info.channelId && !opts.channelId) {
+      browse.channelId = info.channelId;
+      browse.authorLabel = info.author || browse.authorLabel;
+    }
+    browse.open = true;
+    const chosen = tab || (info.listId ? 'playlists' : browse.tab || 'subscriptions');
+    loadBrowseTab(chosen, opts);
+  }
+
+  function navigateToVideo(videoId, playlistId = '') {
+    if (!/^[\w-]{11}$/.test(videoId)) return;
+    browse.open = false; browse.version++;
+    const targetUrl = playlistId ? `/watch?v=${videoId}&list=${encodeURIComponent(playlistId)}` : `/watch?v=${videoId}`;
+    intendedPlaying = true;
+    // Dispatch YouTube's internal SPA navigation event on ytd-app so URL, watch history, and
+    // player state update without a full document reload (keeping XRSession alive).
+    const app = document.querySelector('ytd-app');
+    if (app) {
+      app.dispatchEvent(new CustomEvent('yt-navigate', {
+        bubbles: true,
+        composed: true,
+        detail: {
+          endpoint: {
+            commandMetadata: { webCommandMetadata: { url: targetUrl, webPageType: 'WEB_PAGE_TYPE_WATCH', rootVe: 3832 } },
+            watchEndpoint: playlistId ? { videoId, playlistId } : { videoId }
+          }
+        }
+      }));
+      setTimeout(() => {
+        if (id() !== videoId && player.session) {
+          history.pushState({}, '', targetUrl);
+          loadedVideoId = '';
+          prepare(targetQuality);
+        }
+      }, 400);
+    } else {
+      history.pushState({}, '', targetUrl);
+      loadedVideoId = '';
+      prepare(targetQuality);
+    }
+  }
+
   function cinemaAspect(displayed, stereoMode) {
     const raw = displayed?.videoWidth && displayed?.videoHeight ? displayed.videoWidth / displayed.videoHeight : 16 / 9;
-    // Account for full-resolution packed stereo (e.g. 3840x1080 SBS -> 16:9 per eye, 1920x2160 TB -> 16:9 per eye)
-    // while leaving half-SBS/half-TB at their display aspect ratio.
     if ((stereoMode === 2 || stereoMode === 4) && raw > 2.5) return raw / 2;
     if (stereoMode === 1 && raw < 1.1) return raw * 2;
     return raw;
@@ -120,6 +300,7 @@ function install() {
   async function prepare(height = targetQuality, preview = false) {
     if (!video) return;
     const token = ++generation, original = video;
+    const targetVideoId = id();
     syncBackToOriginal();
     loadController?.abort(); stereo?.dispose(); stereo = null; spec = null;
     player.setSource(null);
@@ -131,12 +312,12 @@ function install() {
     try {
       let metadata, result;
       const observedVR = source?.metadata?.projection && [0,1,2,3,4].includes(source.metadata.stereoMode);
-      if (mode !== 'auto' || (observedVR && !id()) || !id()) {
+      if (mode !== 'auto' || (observedVR && !targetVideoId) || !targetVideoId) {
         metadata = source?.metadata || { container: 'Cinema', stereoMode: 0, projection: { type: 'cinema' }, pose: [0, 0, 0] };
         qualities = mode === 'auto' && observedVR ? [original.videoHeight].filter(h => h >= MIN_VR_HEIGHT) : [];
         await waitForFrame(original, controller.signal);
       } else {
-        result = await resolver.resolve(id(), height, controller.signal, formats => {
+        result = await resolver.resolve(targetVideoId, height, controller.signal, formats => {
           if (token !== generation) return;
           qualities = formats.qualities; update();
         });
@@ -155,7 +336,7 @@ function install() {
       const nextSpec = await specification(metadata, displayed);
       controller.signal.throwIfAborted();
       if (token !== generation || original !== video) return;
-      stereo = candidate; spec = nextSpec;
+      stereo = candidate; spec = nextSpec; loadedVideoId = targetVideoId;
       quality = displayed.videoHeight;
       if (preview && !player.session) player.preview(displayed, spec, ui.previewParent);
       else player.setSource(displayed, spec);
@@ -190,9 +371,10 @@ function install() {
     const entry = player.enter(); update();
     try {
       if (!await entry || token !== entryGeneration) return;
+      suppressAutonav(true);
       update();
       if (preview && spec && (!stereo || !stereo.disposed)) {
-        player.setSource(stereo?.video || video, spec); started = true;
+        player.setSource(stereo?.video || video, spec); started = true; loadedVideoId = id();
         status = `Playing ${quality}p`; remember(); update();
       } else await prepare();
     } catch (e) {
@@ -239,6 +421,56 @@ function install() {
   }
   function action(name, value) {
     if (name === 'exit') return exit();
+    if (name === 'browse') { openBrowse(); return; }
+    if (name === 'browse-author') {
+      const info = getCurrentVideoInfo();
+      openBrowse('author', { channelId: info.channelId, authorLabel: info.author });
+      return;
+    }
+    if (name === 'browse-close') { browse.open = false; browse.version++; return; }
+    if (name === 'browse-tab') { loadBrowseTab(value); return; }
+    if (name === 'browse-subtab') { loadBrowseTab('author', { channelId: browse.channelId, authorLabel: browse.authorLabel, params: value }); return; }
+    if (name === 'playlist-back') { loadBrowseTab('playlists'); return; }
+    if (name === 'browse-refresh') {
+      loadBrowseTab(browse.tab, { channelId: browse.channelId, authorLabel: browse.authorLabel, playlistId: browse.activePlaylistId });
+      return;
+    }
+    if (name === 'browse-prev') {
+      if (browse.page > 0) { browse.page--; browse.version++; }
+      return;
+    }
+    if (name === 'browse-next') {
+      const totalPages = Math.max(1, Math.ceil(browse.items.length / BROWSE_PAGE_SIZE));
+      if (browse.page + 1 < totalPages) {
+        browse.page++; browse.version++;
+      } else if (browse.continuation && !browse.loading) {
+        loadMoreBrowse().then(() => {
+          const nextTotal = Math.max(1, Math.ceil(browse.items.length / BROWSE_PAGE_SIZE));
+          if (browse.page + 1 < nextTotal) { browse.page++; browse.version++; }
+        });
+      }
+      return;
+    }
+    if (name === 'browse-card') {
+      const item = browse.items[value];
+      if (!item) return;
+      if (item.kind === 'playlist') {
+        const info = getCurrentVideoInfo();
+        loadBrowseTab('playlists', {
+          playlistId: item.playlistId,
+          playlistTitle: item.title,
+          isActiveQueue: item.playlistId === info.listId && item.author === 'Active Queue'
+        });
+      } else if (item.videoId) {
+        navigateToVideo(item.videoId, item.playlistId || browse.activePlaylistId);
+      }
+      return;
+    }
+    if (name === 'browse-card-author') {
+      const item = browse.items[value];
+      if (item?.channelId) loadBrowseTab('author', { channelId: item.channelId, authorLabel: item.author });
+      return;
+    }
     if (name === 'quality') {
       if (value === quality && !busy && !error) return;
       if (player.session && qualities.includes(value)) { if (!busy && !error) intendedPlaying = !activeVideo().paused; prepare(value); }
@@ -279,21 +511,41 @@ function install() {
     else if (name === 'skip' || name === 'back' || name === 'forward') seek(seekTarget(active.currentTime, name === 'back' ? -10 : name === 'forward' ? 10 : value, active.duration));
     update();
   }
+  function bindVideo(next) {
+    removeVideoListeners(); video = next;
+    if (video) {
+      const original = video;
+      const changed = () => {
+        if (!busy && !error && !stereo?.holding && !stereo?.unified) intendedPlaying = !original.paused;
+        update();
+      };
+      original.addEventListener('play', changed); original.addEventListener('pause', changed);
+      removeVideoListeners = () => { original.removeEventListener('play', changed); original.removeEventListener('pause', changed); };
+    }
+  }
   function refresh() {
     const next = document.querySelector('video.html5-main-video') || document.querySelector('video:not([data-youtube-webxr-stereo])');
     if (next !== video) {
-      navigating = true; exit(); navigating = false; removeVideoListeners(); video = next;
-      if (video) {
-        const original = video;
-        const changed = () => {
-          if (!busy && !error && !stereo?.holding && !stereo?.unified) intendedPlaying = !original.paused;
-          update();
-        };
-        original.addEventListener('play', changed); original.addEventListener('pause', changed);
-        removeVideoListeners = () => { original.removeEventListener('play', changed); original.removeEventListener('pause', changed); };
+      if (player.session) {
+        clearMediaOnly(id() ? 'Loading video…' : 'Select a video in Browse or on the YouTube tab.');
+        loadedVideoId = '';
+        bindVideo(next);
+      } else {
+        navigating = true; exit(); navigating = false;
+        bindVideo(next);
       }
     }
-    source = lookup(video); attach(); update();
+    source = lookup(video); attach();
+    // If VR session is active and the 2D tab or in-VR browse navigated to a new watch video, load it seamlessly!
+    const currentId = id();
+    if (player.session && !busy && currentId && currentId !== loadedVideoId && video) {
+      loadedVideoId = currentId;
+      intendedPlaying = true;
+      suppressAutonav(true);
+      prepare(targetQuality);
+      return;
+    }
+    update();
   }
   function diagnostics() {
     return JSON.stringify({ extensionVersion: version, videoId: id(), webxr: { available: !!navigator.xr, immersiveVR: xrSupported },
@@ -397,7 +649,7 @@ function install() {
       const option = make('option', text, select); option.value = value;
     }
     select.addEventListener('change', () => { mode = select.value; if (player.mode) { intendedPlaying = !activeVideo().paused; prepare(targetQuality, player.mode === 'preview'); } });
-    make('p', 'In VR: point and trigger to use controls. Trigger away from the panel to hide it; trigger again to show it. Left stick: seek ±10s / volume up-down. Right stick: turn 30° / cinema zoom up-down. Squeeze to recenter (supports reclining & lying down).', details);
+    make('p', 'In VR: point and trigger to use controls. Open Channel or Browse for Author, Subscriptions, History, and Playlists. Left stick: seek ±10s / volume. Right stick: turn 30° / cinema zoom. Squeeze to recenter (supports reclining & lying down).', details);
     const inspect = make('button', 'Show diagnostics', details);
     const report = make('textarea', '', details); report.readOnly = true; report.hidden = true; report.setAttribute('aria-label', 'Playback diagnostics');
     inspect.addEventListener('click', () => { report.hidden = !report.hidden; lastDiagnosticsAt = -Infinity; update(); });
@@ -419,8 +671,17 @@ function install() {
     setInterval(refresh, 500);
   }
   document.addEventListener('yt-navigate-start', () => {
-    navigating = true; exit(); navigating = false; mode = 'auto'; qualities = []; detailsOpen = false;
+    mode = 'auto'; detailsOpen = false;
     if (ui) ui.mode.value = mode;
+    if (player.session) {
+      // Keep the XRSession alive across 2D-tab and in-VR navigations (prevents SteamVR re-entry crash).
+      navigating = true;
+      clearMediaOnly('Loading next video…');
+      loadedVideoId = '';
+      navigating = false;
+    } else {
+      navigating = true; exit(); navigating = false; qualities = [];
+    }
   });
   document.addEventListener('yt-navigate-finish', refresh);
   window.addEventListener('pagehide', () => { navigating = true; exit(); });

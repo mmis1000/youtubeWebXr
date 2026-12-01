@@ -1,0 +1,193 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  parseCookie, buildAuthHeader, isSignedIn,
+  extractBrowseItems, extractChannelTabs, extractChannelHeader,
+  fetchAuthorView, fetchSubscriptions, fetchHistory, fetchPlaylistsHub, fetchContinuation
+} from '../src/browse.js';
+import { browseAnchorMatrix, panelIntersection, identity } from '../src/xr-math.js';
+import { BROWSE_WIDTH, BROWSE_HEIGHT } from '../src/xr-browse.js';
+
+test('parseCookie and buildAuthHeader generate valid SAPISIDHASH headers', async () => {
+  const cookie = 'PREF=tz=Asia.Taipei; SAPISID=abc123; __Secure-1PAPISID=def456; __Secure-3PAPISID=ghi789';
+  assert.equal(parseCookie(cookie, 'SAPISID'), 'abc123');
+  assert.equal(isSignedIn(cookie), true);
+  assert.equal(isSignedIn('PREF=1'), false);
+  const auth = await buildAuthHeader('https://www.youtube.com', cookie, 1700000000);
+  assert.match(auth, /^SAPISIDHASH 1700000000_[0-9a-f]{40} SAPISID1PHASH 1700000000_[0-9a-f]{40} SAPISID3PHASH 1700000000_[0-9a-f]{40}$/);
+  assert.equal(await buildAuthHeader('https://www.youtube.com', 'PREF=1', 1700000000), '');
+});
+
+test('extractBrowseItems parses classic renderers, modern lockupViewModels, playlists, and continuations', () => {
+  const payload = {
+    contents: {
+      twoColumnBrowseResultsRenderer: {
+        tabs: [{
+          tabRenderer: {
+            content: {
+              richGridRenderer: {
+                contents: [
+                  {
+                    richItemRenderer: {
+                      content: {
+                        videoRenderer: {
+                          videoId: 'dQw4w9WgXcQ',
+                          title: { runs: [{ text: 'Classic Video' }] },
+                          ownerText: { runs: [{ text: 'Author A', navigationEndpoint: { browseEndpoint: { browseId: 'UCaaaaaaaaaaa' } } }] },
+                          lengthText: { simpleText: '3:33' },
+                          thumbnailOverlays: [{ thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: 42 } }]
+                        }
+                      }
+                    }
+                  },
+                  {
+                    richItemRenderer: {
+                      content: {
+                        lockupViewModel: {
+                          contentId: 'NIO-zSgWkgQ',
+                          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+                          metadata: {
+                            lockupMetadataViewModel: {
+                              title: { content: 'Modern Lockup 8K' },
+                              image: { decoratedAvatarViewModel: { rendererContext: { commandContext: { onTap: { innertubeCommand: { browseEndpoint: { browseId: 'UCbbbbbbbbbbb' } } } } } } },
+                              metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: 'Author B' } }, { text: { content: '10K views' } }] }] } }
+                            }
+                          },
+                          contentImage: {
+                            thumbnailViewModel: {
+                              image: { sources: [{ url: 'https://i.ytimg.com/vi/NIO-zSgWkgQ/hqdefault.jpg', width: 480 }] },
+                              overlays: [
+                                { thumbnailOverlayBadgeViewModel: { thumbnailBadges: [{ thumbnailBadgeViewModel: { text: '8:00' } }] } },
+                                { thumbnailBottomOverlayViewModel: { progressBar: { thumbnailOverlayProgressBarViewModel: { startPercent: 75 } } } }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    richItemRenderer: {
+                      content: {
+                        lockupViewModel: {
+                          contentId: 'PL1234567890',
+                          contentType: 'LOCKUP_CONTENT_TYPE_PLAYLIST',
+                          metadata: { lockupMetadataViewModel: { title: { content: 'VR Favorites' } } },
+                          contentImage: {
+                            collectionThumbnailViewModel: {
+                              primaryThumbnail: {
+                                thumbnailViewModel: {
+                                  image: { sources: [{ url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/mqdefault.jpg', width: 320 }] },
+                                  overlays: [{ thumbnailOverlayBadgeViewModel: { thumbnailBadges: [{ thumbnailBadgeViewModel: { text: '12 videos' } }] } }]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    continuationItemRenderer: {
+                      continuationEndpoint: { continuationCommand: { token: 'NEXT_PAGE_TOKEN' } }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }]
+      }
+    }
+  };
+  const { items, continuation } = extractBrowseItems(payload);
+  assert.equal(items.length, 3);
+  assert.equal(items[0].videoId, 'dQw4w9WgXcQ');
+  assert.equal(items[0].channelId, 'UCaaaaaaaaaaa');
+  assert.equal(items[0].resumePercent, 42);
+  assert.equal(items[1].videoId, 'NIO-zSgWkgQ');
+  assert.equal(items[1].author, 'Author B');
+  assert.equal(items[1].channelId, 'UCbbbbbbbbbbb');
+  assert.equal(items[1].resumePercent, 75);
+  assert.equal(items[2].kind, 'playlist');
+  assert.equal(items[2].playlistId, 'PL1234567890');
+  assert.equal(continuation, 'NEXT_PAGE_TOKEN');
+});
+
+test('extractChannelTabs, extractChannelHeader, and fetchAuthorView jump to Videos tab dynamically', async () => {
+  const calls = [];
+  const fakeFetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (!body.params) {
+      return {
+        ok: true,
+        json: async () => ({
+          header: { pageHeaderRenderer: { pageTitle: 'Test Creator' } },
+          metadata: { channelMetadataRenderer: { externalId: 'UCtest1234567' } },
+          contents: {
+            twoColumnBrowseResultsRenderer: {
+              tabs: [
+                { tabRenderer: { title: '首頁', selected: true, endpoint: { commandMetadata: { webCommandMetadata: { url: '/@test/featured' } }, browseEndpoint: { params: 'HOME' } } } },
+                { tabRenderer: { title: '影片', selected: false, endpoint: { commandMetadata: { webCommandMetadata: { url: '/@test/videos' } }, browseEndpoint: { params: 'VIDEOS_PARAM' } } } },
+                { tabRenderer: { title: '播放清單', selected: false, endpoint: { commandMetadata: { webCommandMetadata: { url: '/@test/playlists' } }, browseEndpoint: { params: 'PLAYLISTS_PARAM' } } } }
+              ]
+            }
+          }
+        })
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        header: { pageHeaderRenderer: { pageTitle: 'Test Creator' } },
+        contents: {
+          twoColumnBrowseResultsRenderer: {
+            tabs: [
+              { tabRenderer: { title: '影片', selected: true, endpoint: { commandMetadata: { webCommandMetadata: { url: '/@test/videos' } }, browseEndpoint: { params: 'VIDEOS_PARAM' } },
+                content: { richGridRenderer: { contents: [{ richItemRenderer: { content: { videoRenderer: { videoId: 'abcdefghijk', title: { simpleText: 'Upload 1' } } } } }] } } } },
+              { tabRenderer: { title: '播放清單', selected: false, endpoint: { commandMetadata: { webCommandMetadata: { url: '/@test/playlists' } }, browseEndpoint: { params: 'PLAYLISTS_PARAM' } } } }
+            ]
+          }
+        }
+      })
+    };
+  };
+  const res = await fetchAuthorView('UCtest1234567', '', new AbortController().signal, { fetchFn: fakeFetch, cookieString: '' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].params, 'VIDEOS_PARAM');
+  assert.equal(res.title, 'Test Creator');
+  assert.equal(res.tabs.length, 2);
+  assert.equal(res.items[0].videoId, 'abcdefghijk');
+  assert.equal(res.items[0].author, 'Test Creator');
+});
+
+test('signed-out Subscriptions, History, and PlaylistsHub return friendly notices without network errors', async () => {
+  const sig = new AbortController().signal;
+  const sub = await fetchSubscriptions(sig, { cookieString: '' });
+  assert.match(sub.notice, /Sign in/);
+  const hist = await fetchHistory(sig, { cookieString: '' });
+  assert.match(hist.notice, /Sign in/);
+  const hub = await fetchPlaylistsHub('PLactive', sig, { cookieString: '' });
+  assert.equal(hub.items.length, 1);
+  assert.equal(hub.items[0].playlistId, 'PLactive');
+  const cont = await fetchContinuation('', sig);
+  assert.deepEqual(cont, { items: [], continuation: '' });
+});
+
+test('browseAnchorMatrix faces lying-down viewer and maps rays to 1600x960 board center', () => {
+  const bedPitch = 75 * Math.PI / 180;
+  const bedPose = identity();
+  bedPose[5] = Math.cos(bedPitch); bedPose[6] = Math.sin(bedPitch);
+  bedPose[9] = -Math.sin(bedPitch); bedPose[10] = Math.cos(bedPitch);
+  bedPose[13] = 0.8;
+  const board = browseAnchorMatrix(bedPose);
+  assert.ok(board[13] > bedPose[13] + 1.5, `browse board floats overhead: y=${board[13]}`);
+  const dx = board[12] - bedPose[12], dy = board[13] - bedPose[13], dz = board[14] - bedPose[14];
+  const dist = Math.hypot(dx, dy, dz);
+  const ray = identity();
+  ray[8] = -dx / dist; ray[9] = -dy / dist; ray[10] = -dz / dist;
+  ray[12] = bedPose[12]; ray[13] = bedPose[13]; ray[14] = bedPose[14];
+  const hit = panelIntersection(ray, board, 1.92, 1.92 * (BROWSE_HEIGHT / BROWSE_WIDTH), BROWSE_WIDTH, BROWSE_HEIGHT);
+  assert.ok(hit && hit.inside && Math.abs(hit.x - BROWSE_WIDTH / 2) < 1e-3 && Math.abs(hit.y - BROWSE_HEIGHT / 2) < 1e-3);
+});

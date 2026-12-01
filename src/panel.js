@@ -74,15 +74,20 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
   c.clearRect(0,0,1024,512);
   rounded(c,1,1,1022,PANEL_HEIGHT-2,36); c.fillStyle=C.surface; c.fill(); c.strokeStyle=C.line; c.lineWidth=2; c.stroke();
   c.textAlign='left'; c.fillStyle=C.text; c.font=font(600,30);
-  c.fillText(fit(s.title || 'YouTube WebXR', 720),48,62);
+  const titleMax = activeMenu ? 720 : 484;
+  c.fillText(fit(s.title || 'YouTube WebXR', titleMax),48,62);
   c.font=font(400,s.error?24:23); c.fillStyle=s.error?C.warn:C.sub;
   if (s.error || s.busy) {
     icon(c,s.error?'warn':'spin',60,92,26,s.error?C.warn:C.sub,now/240);
-    c.fillText(fit(s.error || s.status || `Loading ${s.requestedQuality}p…`,720),84,100);
-  } else c.fillText(`${s.quality ? s.quality + 'p · ' : ''}${s.layout || 'Stereo 180°'}`,48,100);
+    c.fillText(fit(s.error || s.status || `Loading ${s.requestedQuality}p…`, titleMax - 36),84,100);
+  } else c.fillText(fit(`${s.quality ? s.quality + 'p · ' : ''}${s.layout || 'Stereo 180°'}${s.author ? ' · ' + s.author : ''}`, titleMax),48,100);
   button('hide-ui','',900,30,76,76,{glyph:'hide',bare:true,color:C.sub});
   if (activeMenu) button('exit','Exit',788,32,100,72);
-  else button('speed', speedLabel(s.playbackRate), 792, 32, 96, 72, { disabled: blocked });
+  else {
+    button('browse-author', 'Channel', 548, 32, 116, 72, { disabled: !s.channelId });
+    button('browse', 'Browse', 672, 32, 112, 72);
+    button('speed', speedLabel(s.playbackRate), 792, 32, 96, 72, { disabled: blocked });
+  }
 
   const elapsed = dragRatio == null ? s.time : dragRatio * s.duration;
   const fraction = Math.max(0,Math.min(1,(elapsed || 0)/(s.duration || 1))), playhead = 128+768*fraction;

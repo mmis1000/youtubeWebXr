@@ -20,6 +20,7 @@ Factual environment details, driver configurations, and measured results for run
 - **Steam shortcut (`Chromium XR`):** App ID `3504832870`, game ID `15053142554629373952`
   - Launch from SSH under Steam tracking: `DISPLAY=:0 steam steam://rungameid/15053142554629373952`
   - *Note:* Launching `/home/steamos/chromium-xr/chrome` directly over SSH without Steam's game launch produces OpenXR frame callbacks in `visible-blurred` state without foregrounding a visible scene in the headset.
+  - *Dual-task behavior:* Under Gamescope + SteamVR, the 2D X11 Chromium window and the OpenXR `immersive-vr` session appear as **separate switchable tasks on the SteamVR taskbar**, so the user can switch to the 2D YouTube tab and navigate/browse while `XRSession` remains alive.
 - **CDP port forwarding (used by `scripts/test-frame.mjs` and `scripts/test-frame-resolution.mjs`):**
   ```sh
   ssh -N -L 127.0.0.1:19222:127.0.0.1:9222 steamos@frame

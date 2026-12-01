@@ -106,6 +106,8 @@ try {
   assert.equal(await page.evaluate(() => !!window.testDevice.activeSession), true);
   await page.screenshot({ path: `test-output/${artifactPrefix}xr-session.png` });
   await page.evaluate(() => document.dispatchEvent(new Event('yt-navigate-start')));
+  assert.equal(await page.evaluate(() => !!window.testDevice.activeSession), true, 'yt-navigate-start keeps XRSession alive');
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
   await page.waitForFunction(() => !window.testDevice.activeSession);
   await page.waitForFunction(() => document.querySelector('#youtube-webxr').shadowRoot.querySelectorAll('canvas').length === 0);
   await page.getByRole('button', { name: 'VR details', exact: true }).click();

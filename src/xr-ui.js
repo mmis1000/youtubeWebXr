@@ -1,10 +1,22 @@
-import { identity, transform, anchorMatrix, panelIntersection, thumbstickDirection, thumbstickVertical } from './xr-math.js';
+import { identity, transform, anchorMatrix, browseAnchorMatrix, panelIntersection, thumbstickDirection, thumbstickVertical } from './xr-math.js';
 import { paintPanel, PANEL_HEIGHT, qualityPageSize } from './panel.js';
+import { paintBrowse, ThumbnailCache, BROWSE_WIDTH, BROWSE_HEIGHT } from './xr-browse.js';
 
 const halfHeight = PANEL_HEIGHT * .64 / 512 / 2;
 const bottomUV = 1 - PANEL_HEIGHT / 512;
 const quad = new Float32Array([-.64,-halfHeight,0,0,bottomUV, .64,-halfHeight,0,1,bottomUV, -.64,halfHeight,0,0,1,
   .64,-halfHeight,0,1,bottomUV, .64,halfHeight,0,1,1, -.64,halfHeight,0,0,1]);
+
+const BROWSE_PHYS_W = 1.92;
+const BROWSE_PHYS_H = BROWSE_PHYS_W * (BROWSE_HEIGHT / BROWSE_WIDTH);
+const bHalfW = BROWSE_PHYS_W / 2, bHalfH = BROWSE_PHYS_H / 2;
+const bRightUV = BROWSE_WIDTH / 2048;
+const bBottomUV = 1 - BROWSE_HEIGHT / 1024;
+const browseQuad = new Float32Array([
+  -bHalfW,-bHalfH,0,0,bBottomUV, bHalfW,-bHalfH,0,bRightUV,bBottomUV, -bHalfW,bHalfH,0,0,1,
+  bHalfW,-bHalfH,0,bRightUV,bBottomUV, bHalfW,bHalfH,0,bRightUV,1, -bHalfW,bHalfH,0,0,1
+]);
+
 const corners = [[-.025, -.065, -.025], [.025, -.065, -.025], [.025, .035, -.025], [-.025, .035, -.025],
   [-.025, -.065, .025], [.025, -.065, .025], [.025, .035, .025], [-.025, .035, .025]];
 const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
@@ -20,11 +32,15 @@ const outline = vertices(outlinePoints);
 export class XRControls {
   constructor(gl, getState, action) {
     this.gl = gl; this.getState = getState; this.action = action;
-    this.anchor = identity(); this.pointers = new Map(); this.presses = new Map();
+    this.anchor = identity(); this.browseAnchor = identity();
+    this.pointers = new Map(); this.presses = new Map();
     this.sticks = new Map(); this.vSticks = new Map();
     this.visible = true; this.panelHeight = PANEL_HEIGHT; this.menuPage = 0;
     this.canvas = document.createElement('canvas'); this.canvas.width = 1024; this.canvas.height = 512;
     this.ctx = this.canvas.getContext('2d'); this.menu = false; this.buttons = []; this.shaders = [];
+    this.browseCanvas = document.createElement('canvas'); this.browseCanvas.width = 2048; this.browseCanvas.height = 1024;
+    this.browseCtx = this.browseCanvas.getContext('2d'); this.browseButtons = []; this.browseRevision = 0;
+    this.thumbnails = new ThumbnailCache(() => { this.browseRevision++; });
     const shader = (type, code) => {
       const s = gl.createShader(type); this.shaders.push(s); gl.shaderSource(s, code); gl.compileShader(s);
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s;
@@ -42,22 +58,40 @@ export class XRControls {
     if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.program));
     this.u = Object.fromEntries(['projection','view','model','picture','color','textured'].map(n => [n, gl.getUniformLocation(this.program, n)]));
     this.position = gl.getAttribLocation(this.program, 'position'); this.uv = gl.getAttribLocation(this.program, 'uv');
-    this.buffer = gl.createBuffer(); this.texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.buffer = gl.createBuffer();
+    const makeTex = () => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      return t;
+    };
+    this.texture = makeTex();
+    this.browseTexture = makeTex();
   }
-  recenter(pose) { this.anchor = anchorMatrix(pose); }
+  recenter(pose) {
+    this.anchor = anchorMatrix(pose);
+    this.browseAnchor = browseAnchorMatrix(pose);
+  }
   setVisible(visible) {
     this.visible = visible; this.menu = false; this.menuPage = 0; this.presses.clear(); this.signature = null;
     for (const pointer of this.pointers.values()) pointer.hit = null;
   }
+  isBrowseOpen() { return !!this.getState?.()?.browse?.open; }
   hit(matrix) {
     if (!this.visible) return null;
+    if (this.isBrowseOpen()) {
+      const p = panelIntersection(matrix, this.browseAnchor, BROWSE_PHYS_W, BROWSE_PHYS_H, BROWSE_WIDTH, BROWSE_HEIGHT);
+      if (!p?.inside || p.x > BROWSE_WIDTH || p.y > BROWSE_HEIGHT) return null;
+      const button = this.browseButtons.find(b => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+      return { ...p, surface: 'browse', id: button?.id || 'background', disabled: button?.disabled };
+    }
     const p = panelIntersection(matrix, this.anchor);
     if (!p?.inside || p.y > this.panelHeight) return null;
     const button = this.buttons.find(b => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
-    return { ...p, id: button?.id || 'background', disabled: button?.disabled,
+    return { ...p, surface: 'panel', id: button?.id || 'background', disabled: button?.disabled,
       ratio: Math.max(0, Math.min(1, (p.x - 128) / 768)) };
   }
   input(type, source) {
@@ -72,8 +106,10 @@ export class XRControls {
     if (press.hit?.id === 'seek') {
       if (!this.getState().busy) this.action('seek', (hit?.ratio ?? press.hit.ratio) * this.getState().duration);
     } else if (hit?.id === press.hit?.id) {
-      if (!hit) this.setVisible(!this.visible);
-      else if (!hit.disabled && hit.id !== 'background') {
+      if (!hit) {
+        if (this.isBrowseOpen()) this.action('browse-close');
+        else this.setVisible(!this.visible);
+      } else if (!hit.disabled && hit.id !== 'background') {
         if (hit.id === 'hide-ui') this.setVisible(false);
         else if (hit.id === 'quality') { this.menu = this.menu === 'quality' ? false : 'quality'; this.menuPage = 0; }
         else if (hit.id === 'speed') { this.menu = this.menu === 'speed' ? false : 'speed'; }
@@ -87,6 +123,10 @@ export class XRControls {
         else if (hit.id === 'vol-up') this.action('volume', 0.1);
         else if (hit.id === 'zoom-out') this.action('zoom', -0.15);
         else if (hit.id === 'zoom-in') this.action('zoom', 0.15);
+        else if (hit.id.startsWith('tab:')) this.action('browse-tab', hit.id.slice(4));
+        else if (hit.id.startsWith('subtab:')) this.action('browse-subtab', hit.id.slice(7));
+        else if (hit.id.startsWith('card-author:')) this.action('browse-card-author', Number(hit.id.slice(12)));
+        else if (hit.id.startsWith('card:')) this.action('browse-card', Number(hit.id.slice(5)));
         else this.action(hit.id);
       }
     }
@@ -100,6 +140,7 @@ export class XRControls {
     for (const source of this.pointers.keys()) if (!live.has(source)) {
       this.pointers.delete(source); this.presses.delete(source); this.sticks.delete(source); this.vSticks.delete(source);
     }
+    const browseOpen = !!state.browse?.open;
     for (const source of sources) {
       const ray = frame.getPose(source.targetRaySpace, space);
       const grip = source.gripSpace && frame.getPose(source.gripSpace, space);
@@ -111,17 +152,24 @@ export class XRControls {
       if (source.gamepad?.mapping === 'xr-standard' && source.gamepad.axes.length >= 4) {
         const next = thumbstickDirection(source.gamepad.axes, this.sticks.get(source) || false);
         this.sticks.set(source, next.latched);
-        if (next.step) this.action(source.handedness === 'right' ? 'turn' : 'skip',
-          source.handedness === 'right' ? Math.sign(next.step) * 30 : next.step);
+        if (next.step) {
+          if (browseOpen) this.action(next.step > 0 ? 'browse-next' : 'browse-prev');
+          else this.action(source.handedness === 'right' ? 'turn' : 'skip',
+            source.handedness === 'right' ? Math.sign(next.step) * 30 : next.step);
+        }
         const vNext = thumbstickVertical(source.gamepad.axes, this.vSticks.get(source) || false);
         this.vSticks.set(source, vNext.latched);
         if (vNext.step) {
-          if (source.handedness === 'left') this.action('volume', vNext.step * 0.1);
+          if (browseOpen) this.action(vNext.step < 0 ? 'browse-next' : 'browse-prev');
+          else if (source.handedness === 'left') this.action('volume', vNext.step * 0.1);
           else if (source.handedness === 'right' && state.cinema) this.action('zoom', vNext.step * 0.15);
         }
       }
     }
-    if (this.visible) this.paint(now);
+    if (this.visible) {
+      if (browseOpen) this.paintBrowseBoard(now, state.browse);
+      else this.paint(now);
+    }
   }
   paint(now) {
     const state = this.getState();
@@ -131,10 +179,9 @@ export class XRControls {
     const hoverRatio = [...this.pointers.values()].find(p => p.hit?.id === 'seek')?.hit.ratio;
     const count = state.qualities?.length || 0, size = qualityPageSize(count);
     this.menuPage = Math.min(this.menuPage, Math.max(0, Math.ceil(count / size) - 1));
-    // Pointer ratios move every frame; repaint at 2 px track steps. Spinners animate at about 15 fps.
     const step = ratio => ratio == null ? null : Math.round(ratio * 384);
     const spin = state.busy ? Math.floor(now / 66) : 0;
-    const signature = JSON.stringify([state.title,state.status,state.busy,state.error,state.paused,state.quality,state.requestedQuality,state.qualities,
+    const signature = JSON.stringify([state.title,state.author,state.channelId,state.status,state.busy,state.error,state.paused,state.quality,state.requestedQuality,state.qualities,
       state.layout,state.muted,Math.round((state.volume ?? 1)*100),state.playbackRate,state.cinema,Math.round((state.cinemaScale ?? 1)*100),
       Math.floor(state.time || 0),Math.floor(state.duration || 0),this.menu,this.menuPage,hovered,pressed,step(dragRatio),step(hoverRatio),spin]);
     if (signature === this.signature && now - this.paintedAt < 250) return;
@@ -146,8 +193,25 @@ export class XRControls {
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,this.canvas);
     gl.generateMipmap(gl.TEXTURE_2D);
   }
+  paintBrowseBoard(now, browse) {
+    const hovered = [...this.pointers.values()].map(p => p.hit?.id);
+    const pressed = [...this.presses.values()].filter(p => p.down).map(p => p.hit?.id);
+    const dots = browse.loading ? Math.floor(now / 350) : 0;
+    const sig = JSON.stringify([browse.tab, browse.heading, browse.channelId, browse.authorLabel, browse.activePlaylistId,
+      browse.page, browse.loading, browse.error, browse.notice, browse.continuation, browse.currentVideoId,
+      browse.subTabs, browse.items?.length, browse.version, this.browseRevision, hovered, pressed, dots]);
+    if (sig === this.browseSignature && now - (this.browsePaintedAt || 0) < 250) return;
+    this.browseSignature = sig; this.browsePaintedAt = now;
+    this.browseButtons = paintBrowse(this.browseCtx, browse, { hovered, pressed, thumbnails: this.thumbnails, now });
+    const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.browseTexture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.browseCanvas);
+    gl.generateMipmap(gl.TEXTURE_2D);
+  }
   draw(view, viewport) {
     const gl = this.gl, u = this.u;
+    const browseOpen = this.isBrowseOpen();
     gl.viewport(viewport.x, viewport.y, viewport.width, viewport.height); gl.useProgram(this.program);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     gl.uniformMatrix4fv(u.projection, false, view.projectionMatrix); gl.uniformMatrix4fv(u.view, false, view.transform.inverse.matrix);
@@ -158,10 +222,12 @@ export class XRControls {
       gl.enableVertexAttribArray(this.uv); gl.vertexAttribPointer(this.uv, 2, gl.FLOAT, false, 20, 12);
       gl.drawArrays(mode, 0, data.length / 5);
     };
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.texture); gl.uniform1i(u.picture, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, browseOpen ? this.browseTexture : this.texture);
+    gl.uniform1i(u.picture, 0);
     if (this.visible) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
-      draw(quad, this.anchor, gl.TRIANGLES, [1,1,1,1], true);
+      draw(browseOpen ? browseQuad : quad, browseOpen ? this.browseAnchor : this.anchor, gl.TRIANGLES, [1,1,1,1], true);
       gl.disable(gl.BLEND);
     }
     for (const [source, pointer] of this.pointers) {
@@ -174,16 +240,24 @@ export class XRControls {
       const start = transform(pointer.ray, [0,0,0]), end = transform(pointer.ray, [0,0,-(pointer.hit?.distance || 1.2)]);
       draw(vertices([start, end]), identity(), gl.LINES, color);
       if (pointer.hit) {
-        const x = (pointer.hit.x / 1024 - .5) * 1.28, y = (.5 - pointer.hit.y / PANEL_HEIGHT) * (halfHeight * 2);
+        const onBrowse = pointer.hit.surface === 'browse';
+        const x = onBrowse
+          ? (pointer.hit.x / BROWSE_WIDTH - .5) * BROWSE_PHYS_W
+          : (pointer.hit.x / 1024 - .5) * 1.28;
+        const y = onBrowse
+          ? (.5 - pointer.hit.y / BROWSE_HEIGHT) * BROWSE_PHYS_H
+          : (.5 - pointer.hit.y / PANEL_HEIGHT) * (halfHeight * 2);
+        const anchor = onBrowse ? this.browseAnchor : this.anchor;
         const points = [];
         for (let i = 0; i < 24; i++) for (const a of [i, i + 1]) points.push([x + Math.cos(a * Math.PI / 12) * .008, y + Math.sin(a * Math.PI / 12) * .008, .002]);
-        draw(vertices(points), this.anchor, gl.LINES, [1,1,1,1]);
+        draw(vertices(points), anchor, gl.LINES, [1,1,1,1]);
       }
     }
   }
   dispose() {
-    const gl = this.gl; gl.deleteBuffer(this.buffer); gl.deleteTexture(this.texture); gl.deleteProgram(this.program);
+    const gl = this.gl; gl.deleteBuffer(this.buffer); gl.deleteTexture(this.texture); gl.deleteTexture(this.browseTexture); gl.deleteProgram(this.program);
     for (const shader of this.shaders) gl.deleteShader(shader);
+    this.thumbnails.clear();
     this.pointers.clear(); this.presses.clear(); this.sticks.clear(); this.vSticks.clear();
   }
 }
