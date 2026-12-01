@@ -75,3 +75,7 @@ Test clip: `NIO-zSgWkgQ`, `VISIONOS` format `571` (`av01.0.17M.08`, 7680 × 4320
      during `xrBeginFrame` (`device::OpenXrApiWrapper::BeginFrame()`) on the first `requestSession` after reloading a tab. Avoiding unnecessary `XRSession` teardowns across YouTube SPA navigations mitigates exposure from the extension side.
 2. **`steamvr.service` Restart State Corruption:**
    - Restarting `systemctl --user restart steamvr.service` without rebooting can leave subsequent WebGL uploads of hardware-decoded video failing with `GL_INVALID_VALUE` (`Couldn't create SkImage from source shared image`) until a full headset reboot.
+3. **10-bit HDR10 PQ (`SMPTEST2084`) AV1 V4L2 Stall:**
+   - Selecting 10-bit HDR10 PQ AV1 formats stalls Qualcomm Iris `V4L2VideoDecoder`. `src/youtube.js` (`isHDR()`) prioritizes 8-bit SDR formats when available.
+4. **YouTube Manifestless Livestream Padded `<video>.duration`:**
+   - On manifestless livestreams (`isManifestless: true`), YouTube pads `<video>.duration` and `<video>.seekable.end(0)` by `+3,600 s` past the live head. `src/player-state.js` reads `movie_player.getProgressState()` (`seekableStart`, `seekableEnd`, `allowSeeking`, `isAtLiveHead`) instead of raw `<video>.seekable`.

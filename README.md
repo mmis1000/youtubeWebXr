@@ -6,21 +6,29 @@ Browser-based WebXR YouTube player targeting **Valve Steam Frame** (and other We
 
 > See [AGENTS.md](AGENTS.md) for project goals and architectural notes, and [docs/steam-frame-notes.md](docs/steam-frame-notes.md) for Steam Frame Chromium/V4L2/Vulkan setup and benchmarks.
 
-## Current Prototype Status (v0.3.1)
+## Features (v0.5.0)
 
-What the current codebase implements:
-- **VR180 & 360° stream discovery:** Queries YouTube's `VISIONOS` player endpoint (`src/youtube.js`) to obtain unencrypted `MESH` and `EQUIRECTANGULAR` MP4/WebM representations from 720p up to 4320p (8K).
-- **MSE byte-range streaming:** Parses MP4 `sidx` boxes (`src/stream.js`) and WebM `Cues` (`src/webm.js`) and follows `.googlevideo.com` text redirects (`?alr=yes`, `src/media.js`) to stream into `MediaSource` while preserving CORS origin.
-- **Spherical V2 & mesh rendering:** Parses MP4 `sv3d`/`st3d` and WebM `Projection` metadata (`src/metadata.js`), including raw and `dfl8`-compressed `mshp`/`ytmp` fisheye projection meshes, and renders stereo/mono views in WebGL (`src/render.js`).
-- **In-VR playback panel:** Provides a ray-pointed WebXR panel (`src/xr-ui.js`, `src/panel.js`) for play/pause, timeline scrubbing, ±10 s seek (left stick), 30° snap turn (right stick), horizontal recenter (squeeze), and resolution switching, plus an on-page Eye preview and diagnostics view (`src/main.js`).
-- **Steam Frame V4L2 buffer-hold workaround:** Uploads video textures through WebCodecs `VideoFrame` keeping the latest frame open for one upload cycle to prevent Qualcomm Iris V4L2 buffer overwrite ("green strip" artifact).
+- **All YouTube Formats in WebXR:**
+  - **VR180 & 360°:** Parses MP4 `sv3d`/`st3d` and WebM `Projection` metadata (`src/metadata.js`), including raw and `dfl8`-compressed `mshp`/`ytmp` fisheye meshes, Equirectangular 360°, and Equi-Angular / standard Cubemap (`cbmp` / EAC 3×2) 360° streams (`src/render.js`).
+  - **Curved Virtual Cinema Mode:** Flat 2D videos, ultrawide videos, 9:16 Shorts, 3D SBS/TB videos, and livestreams render onto an adjustable curved cinema screen instead of erroring out.
+  - **Livestreams (DVR & Non-DVR):** Uses `movie_player.getProgressState()` (`src/player-state.js`) to track the real live window (avoiding YouTube's +1 h padded `<video>.duration` on manifestless streams) and supports DVR scrubbing, jump-to-live, and non-DVR live playback.
+- **High-Resolution 8K60 Playback (`src/youtube.js`, `src/stream.js`, `src/webm.js`, `src/render.js`):**
+  - Queries InnerTube `VISIONOS` with `ANDROID_VR` fallback, scores codecs with `mediaCapabilities` + `gl.MAX_TEXTURE_SIZE`, prefers 8-bit SDR streams on hardware decoders that stall on 10-bit HDR10 PQ, and resolves the target resolution lazily for faster startup.
+  - **Unified MSE Player:** Feeds video + audio into a single `<video>` element with event-driven pipelined prefetching while pausing YouTube's background player (0 ms A/V drift; reduced live 8K60 frame drops on Steam Frame from **15.0%** in v0.3.1 to **0.50%**).
+  - **Zero-Flip WebGL2 + Native Scale + V4L2 Hold:** Uploads `RGBA` textures via WebCodecs `VideoFrame` (`HELD_FRAMES = 1` to prevent Qualcomm Iris V4L2 green-strip buffer overwrites) with shader-side Y-flip and `XRWebGLLayer.getNativeFramebufferScaleFactor()`.
+- **In-VR YouTube TV-Style Browse Board (`src/browse.js`, `src/xr-browse.js`):**
+  - Browse **Channel / Author** views (Videos, Live, Shorts, Playlists), **Subscriptions**, **History**, and **Playlists** (Active Queue, Watch Later, Liked, Saved) directly in VR.
+  - **Persistent `XRSession`:** Keeps the WebXR session alive across both in-VR SPA navigations and 2D-tab video switches (avoiding SteamVR re-entry crashes) and suppresses YouTube autonav so playback never auto-advances into random recommendations.
+- **Comfort, Captions, Chapters & Controls (`src/panel.js`, `src/xr-ui.js`, `src/captions.js`, `src/chapters.js`, `src/xr-math.js`):**
+  - **Recliner / Lying-Down Recentering:** Squeeze (or **Recenter**) aligns both yaw and vertical pitch (with a ±15° upright horizon deadzone).
+  - **In-VR 3D Captions (`CC`):** Dedicated floating 3D caption quad that remains visible even when the control panel is hidden, with paged language selection and 3-tier `timedtext` / DOM fallback.
+  - **Timeline Chapter Markers:** Displays chapter dividers on the seekbar and chapter titles on hover/scrub.
+  - **In-VR Menus & Controller Shortcuts:** Resolution selector (both MSE and `movie_player` flat/live), Projection switcher (`View`: Auto, 2D, 3D SBS/TB, 180 SBS/TB/Mono), playback speed, volume/mute, cinema screen zoom, opt-in head-tracked Spatial Audio toggle (**Off** by default, for 360° videos), left-stick seek/volume, and right-stick 30° snap-turn/cinema-zoom.
 
-### Known Prototype Limitations (To Be Improved)
+### Known Notes & Limitations
 
-- **VR180 / equirectangular 360° only:** Regular 2D flat videos do not yet have a virtual cinema screen mode (clicking **Enter VR** on a flat video currently errors out), and Equi-Angular Cubemap (`cbmp` / EAC) 360° streams are not yet supported.
-- **Live 8K60 frame drops & dual-video overhead:** While offline 8K60 AV1 sustains 59.95 fps on Steam Frame, live 8K60 playback in v0.3.1 dropped ~15% of video frames (362 / 2,418) due to single-segment 400 ms range polling, `UNPACK_FLIP_Y_WEBGL` RGB texture blits, and YouTube's background player continuing to download video segments alongside the muted VR `<video>`.
-- **Session teardown on navigation:** Navigating to another YouTube video currently exits the `XRSession` instead of transitioning in-VR, and there is no in-VR video browser, caption renderer, spatial audio rotation, or vertical pitch recentering (recliner/lying-down mode) yet.
-- **Unauthenticated `VISIONOS`-only discovery:** Requests currently omit cookies (`credentials: 'omit'`) without fallback to `ANDROID_VR` or page `playerResponse`, so age-restricted or members-only videos fail, and all resolution headers/indices are probed eagerly before first frame.
+- **SteamVR Vulkan re-entry after page reload:** SteamVR on Steam Frame can intermittently hit a Vulkan shared-resource assertion on the first `requestSession` after a full tab reload (see [docs/steam-frame-notes.md](docs/steam-frame-notes.md)). Keeping `XRSession` persistent across SPA navigations avoids triggering this during normal browsing.
+- **Spatial audio in unified MSE mode:** Opt-in head-tracked spatial audio drives `movie_player.setSphericalProperties()` and is only enabled when YouTube's player is the active audio source on non-cinema spherical videos.
 
 ## Install
 

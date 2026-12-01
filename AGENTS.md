@@ -23,27 +23,25 @@ Specifically, none of the following v0.1–v0.3.1 behaviors are sacred:
 
 Always distinguish between **measured metrics** (frame counts, CDP probes, automated pixel tests) and **human headset verification**. Never claim the user visually confirmed something unless the user actually said so.
 
-## Current Codebase Overview (v0.3.1 Prototype)
+## Current Codebase Overview (v0.5.0)
 
-- `src/main.js` — Page UI injection into `.ytp-right-controls`, state coordination, and lifecycle hooks.
-- `src/youtube.js` — InnerTube `VISIONOS` `/youtubei/v1/player` format discovery, `StereoResolver` cache, and `LinkedVideo` dual-element clock sync.
+- `src/main.js` — Page UI injection into `.ytp-right-controls`, persistent `XRSession` lifecycle across `yt-navigate` SPA switches, autonav suppression, and playback/browse/caption/spatial-audio coordination.
+- `src/youtube.js` — InnerTube `VISIONOS` → `ANDROID_VR` `/youtubei/v1/player` format discovery, `mediaCapabilities` + `MAX_TEXTURE_SIZE` + SDR 8-bit ranking, lazy target-first `StereoResolver` cache, and unified single-`<video>` MSE (`LinkedVideo`).
 - `src/media.js` — `.googlevideo.com` URL validation and `?alr=yes` text-redirect follower (preserves CORS origin).
-- `src/stream.js` & `src/webm.js` — MP4 `sidx` and WebM `Cues` byte-range parsers + `RangeStream` MSE feeder.
-- `src/metadata.js` & `src/observe.js` — Spherical Video V2 (`sv3d`/`st3d` MP4, WebM `Projection`) and `mshp`/`ytmp` mesh decoder (`raw ` and `dfl8`), plus `SourceBuffer.prototype.appendBuffer` observer.
-- `src/render.js` — WebGL1 spherical/mesh renderer, `XRWebGLLayer` session loop, and `VideoFrame` 1-frame hold workaround for V4L2 buffer recycling.
-- `src/xr-ui.js`, `src/panel.js`, `src/xr-math.js`, `src/theme.js` — 2D canvas control panel rendered as a tilted 3D quad in WebXR, ray hit-testing, and controller silhouettes/thumbstick handlers.
-- `docs/steam-frame-notes.md` — Factual hardware, driver, Chromium launcher, SSH/CDP, and known-bug notes for Steam Frame.
+- `src/stream.js` & `src/webm.js` — MP4 `sidx` and WebM `Cues` byte-range parsers + event-driven pipelined dual-track (`video` + `audio`) `TrackFeeder` / `RangeStream` MSE player.
+- `src/metadata.js` & `src/observe.js` — Spherical Video V2 (`sv3d`/`st3d` MP4, WebM `Projection`), `cbmp`/EAC cubemap detection, `mshp`/`ytmp` mesh decoder (`raw ` and `dfl8`), and `SourceBuffer.prototype.appendBuffer` observer (with `OWN_MEDIA_SOURCE` isolation).
+- `src/render.js` — WebGL2/WebGL1 renderer for VR180 mesh, 360° Equirectangular, 360° EAC/standard Cubemap, and curved Virtual Cinema (`cinemaScreen`), zero-flip `RGBA` upload, `XRWebGLLayer.getNativeFramebufferScaleFactor`, `VideoFrame` 1-frame hold workaround for V4L2 buffer recycling, and `onPose` hook.
+- `src/player-state.js` — `movie_player` quality bridging for flat cinema/live streams and VOD / Live+DVR / Live-no-DVR timeline state (`getProgressState()`).
+- `src/browse.js` & `src/xr-browse.js` — Authenticated InnerTube `/browse` client (`SAPISIDHASH`), dual-schema (`*VideoRenderer` + `lockupViewModel`) feed parser, language-independent channel tab matching, and 3D Browse Board renderer (Author, Subscriptions, History, Playlists).
+- `src/captions.js` & `src/chapters.js` — 3-tier caption loader (`json3`, `/api/timedtext` XHR observer, DOM fallback) and chapter marker parser (`multiMarkersPlayerBarRenderer`, `engagementPanels`, description timestamps).
+- `src/xr-ui.js`, `src/panel.js`, `src/xr-math.js`, `src/theme.js` — In-VR 2D-canvas control panel, floating 3D caption quad, browse board quad, ray hit-testing, pitch+yaw recliner recentering (`gazeAngles` / `anchorMatrix` / `captionAnchorMatrix` / `browseAnchorMatrix`), spherical head-tracking math (`sphericalAngles`), and controller silhouettes/thumbstick handlers.
+- `docs/steam-frame-notes.md` — Factual hardware, driver, Chromium launcher, SSH/CDP, benchmarks, and known-bug notes for Steam Frame.
 
-## Known Technical Gaps in v0.3.1
+## Potential Future Improvements
 
-1. **Live 8K60 frame drops (~15%):** Offline 8K60 AV1 sustains 59.95 fps on Steam Frame, but live YouTube in v0.3.1 dropped 362 / 2,418 frames due to:
-   - `UNPACK_FLIP_Y_WEBGL = true` + `gl.RGB` in `src/render.js` forcing extra GPU blits instead of zero-copy `gl.RGBA` + shader Y-flip.
-   - `RangeStream.pump()` (`src/stream.js`) polling sequentially every 400 ms one segment at a time without pipelined prefetching.
-   - Background network contention because YouTube's main player still downloads video segments even when `videoTracks` decoding is deselected.
-2. **Render resolution & sharpness:** Uses WebGL1 with `antialias: false` and default `XRWebGLLayer` scale (`1.0`) instead of `XRWebGLLayer.getNativeFramebufferScaleFactor(session)` or WebXR Composition Layers (`XREquirectLayer` / `XRQuadLayer`).
-3. **Slow VR startup & naive codec scoring:** `discoverStereo()` probes headers and segment indices for *every* resolution group upfront before displaying a frame, and `codecScore` hardcodes `avc1 > vp9 > av01` without checking `navigator.mediaCapabilities.decodingInfo()` or `gl.MAX_TEXTURE_SIZE`.
-4. **Missing formats & features:** No 2D virtual cinema screen for flat videos; `cbmp` (Equi-Angular Cubemap) 360° streams are rejected; no `ANDROID_VR`/page-response fallback or authenticated stream support (`credentials: 'omit'`); no head-tracked spatial audio (`setSphericalProperties` / WebAudio Ambisonics); no in-VR captions, volume/speed controls, or video browser; recenter ignores vertical pitch (unusable lying down); `XRSession` exits on page navigation.
-5. **Stale helper script:** `scripts/inspect-youtube.mjs` still clicks a removed `'WebXR'` button from v0.1.0.
+- **WebXR Composition Layers (`XREquirectLayer` / `XRQuadLayer`):** Evaluate native composition layers when supported by Chromium OpenXR on Steam Frame for sharper text/video sampling.
+- **In-VR Search & Grab-to-Move:** Add in-VR search input (or voice/keyboard) and controller grab-to-reposition for the cinema screen and control panel.
+- **Unified-MSE Ambisonics:** Support head-tracked FOA Ambisonics audio directly in `unified-mse` playback for 360° videos.
 
 ## Build & Test Commands
 
