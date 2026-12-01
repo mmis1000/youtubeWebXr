@@ -23,7 +23,7 @@ Specifically, none of the following v0.1–v0.3.1 behaviors are sacred:
 
 Always distinguish between **measured metrics** (frame counts, CDP probes, automated pixel tests) and **human headset verification**. Never claim the user visually confirmed something unless the user actually said so.
 
-## Current Codebase Overview (v0.5.0)
+## Current Codebase Overview (v0.5.2)
 
 - `src/main.js` — Page UI injection into `.ytp-right-controls`, persistent `XRSession` lifecycle across `yt-navigate` SPA switches, autonav suppression, and playback/browse/caption/spatial-audio coordination.
 - `src/youtube.js` — InnerTube `VISIONOS` → `ANDROID_VR` `/youtubei/v1/player` format discovery, `mediaCapabilities` + `MAX_TEXTURE_SIZE` + SDR 8-bit ranking, lazy target-first `StereoResolver` cache, and unified single-`<video>` MSE (`LinkedVideo`).
@@ -32,8 +32,9 @@ Always distinguish between **measured metrics** (frame counts, CDP probes, autom
 - `src/metadata.js` & `src/observe.js` — Spherical Video V2 (`sv3d`/`st3d` MP4, WebM `Projection`), `cbmp`/EAC cubemap detection, `mshp`/`ytmp` mesh decoder (`raw ` and `dfl8`), and `SourceBuffer.prototype.appendBuffer` observer (with `OWN_MEDIA_SOURCE` isolation).
 - `src/render.js` — WebGL2/WebGL1 renderer for VR180 mesh, 360° Equirectangular, 360° EAC/standard Cubemap, and curved Virtual Cinema (`cinemaScreen`), zero-flip `RGBA` upload, `XRWebGLLayer.getNativeFramebufferScaleFactor`, `VideoFrame` 1-frame hold workaround for V4L2 buffer recycling, and `onPose` hook.
 - `src/player-state.js` — `movie_player` quality bridging for flat cinema/live streams and VOD / Live+DVR / Live-no-DVR timeline state (`getProgressState()`).
-- `src/browse.js` & `src/xr-browse.js` — Authenticated InnerTube `/browse` client (`SAPISIDHASH`), dual-schema (`*VideoRenderer` + `lockupViewModel`) feed parser, language-independent channel tab matching, and 3D Browse Board renderer (Author, Subscriptions, History, Playlists).
-- `src/captions.js` & `src/chapters.js` — 3-tier caption loader (`json3`, `/api/timedtext` XHR observer, DOM fallback) and chapter marker parser (`multiMarkersPlayerBarRenderer`, `engagementPanels`, description timestamps).
+- `src/browse.js` & `src/xr-browse.js` — Authenticated InnerTube `/browse` client (`SAPISIDHASH`), dual-schema (`*VideoRenderer` + `lockupViewModel`) feed parser with language-independent `LIVE` and `UPCOMING` scheduled date badges, language-independent channel tab matching, and 3D Browse Board renderer (Author, Subscriptions, History, Playlists).
+- `src/captions.js` & `src/chapters.js` — 3-tier cached caption loader (`json3`, `/api/timedtext` XHR/fetch observer with `kind: 'asr'` & `name` track matching, DOM fallback) and chapter marker parser (`multiMarkersPlayerBarRenderer`, `engagementPanels`, description timestamps).
+- `src/spatial-audio.js` — Lazy WebAudio HRTF head-tracked spatializer (`SpatialAudioRig`) for opt-in 360°/VR spatial audio with mono/5.1 speaker downmix and clean direct bypass when Off.
 - `src/xr-ui.js`, `src/panel.js`, `src/xr-math.js`, `src/theme.js` — In-VR 2D-canvas control panel, floating 3D caption quad, browse board quad, ray hit-testing, pitch+yaw recliner recentering (`gazeAngles` / `anchorMatrix` / `captionAnchorMatrix` / `browseAnchorMatrix`), spherical head-tracking math (`sphericalAngles`), and controller silhouettes/thumbstick handlers.
 - `docs/steam-frame-notes.md` — Factual hardware, driver, Chromium launcher, SSH/CDP, benchmarks, and known-bug notes for Steam Frame.
 
@@ -41,7 +42,7 @@ Always distinguish between **measured metrics** (frame counts, CDP probes, autom
 
 - **WebXR Composition Layers (`XREquirectLayer` / `XRQuadLayer`):** Evaluate native composition layers when supported by Chromium OpenXR on Steam Frame for sharper text/video sampling.
 - **In-VR Search & Grab-to-Move:** Add in-VR search input (or voice/keyboard) and controller grab-to-reposition for the cinema screen and control panel.
-- **Unified-MSE Ambisonics:** Support head-tracked FOA Ambisonics audio directly in `unified-mse` playback for 360° videos.
+- **Native 4-Channel FOA Ambisonics:** Decode YouTube's 4-channel first-order Ambisonics audio tracks directly in WebAudio for true 360° soundfield rotation beyond stereo HRTF.
 
 ## Build & Test Commands
 

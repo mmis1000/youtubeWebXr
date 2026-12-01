@@ -6,7 +6,7 @@ Browser-based WebXR YouTube player targeting **Valve Steam Frame** (and other We
 
 > See [AGENTS.md](AGENTS.md) for project goals and architectural notes, and [docs/steam-frame-notes.md](docs/steam-frame-notes.md) for Steam Frame Chromium/V4L2/Vulkan setup and benchmarks.
 
-## Features (v0.5.0)
+## Features (v0.5.2)
 
 - **All YouTube Formats in WebXR:**
   - **VR180 & 360°:** Parses MP4 `sv3d`/`st3d` and WebM `Projection` metadata (`src/metadata.js`), including raw and `dfl8`-compressed `mshp`/`ytmp` fisheye meshes, Equirectangular 360°, and Equi-Angular / standard Cubemap (`cbmp` / EAC 3×2) 360° streams (`src/render.js`).
@@ -17,18 +17,17 @@ Browser-based WebXR YouTube player targeting **Valve Steam Frame** (and other We
   - **Unified MSE Player:** Feeds video + audio into a single `<video>` element with event-driven pipelined prefetching while pausing YouTube's background player (0 ms A/V drift; reduced live 8K60 frame drops on Steam Frame from **15.0%** in v0.3.1 to **0.50%**).
   - **Zero-Flip WebGL2 + Native Scale + V4L2 Hold:** Uploads `RGBA` textures via WebCodecs `VideoFrame` (`HELD_FRAMES = 1` to prevent Qualcomm Iris V4L2 green-strip buffer overwrites) with shader-side Y-flip and `XRWebGLLayer.getNativeFramebufferScaleFactor()`.
 - **In-VR YouTube TV-Style Browse Board (`src/browse.js`, `src/xr-browse.js`):**
-  - Browse **Channel / Author** views (Videos, Live, Shorts, Playlists), **Subscriptions**, **History**, and **Playlists** (Active Queue, Watch Later, Liked, Saved) directly in VR.
+  - Browse **Channel / Author** views (Videos, Live, Shorts, Playlists), **Subscriptions**, **History**, and **Playlists** (Active Queue, Watch Later, Liked, Saved) directly in VR, with **`● LIVE`** and **`LIVE YYYY/MM/DD HH:MM`** / **`UPCOMING`** thumbnail badges for live and scheduled streams.
   - **Persistent `XRSession`:** Keeps the WebXR session alive across both in-VR SPA navigations and 2D-tab video switches (avoiding SteamVR re-entry crashes) and suppresses YouTube autonav so playback never auto-advances into random recommendations.
-- **Comfort, Captions, Chapters & Controls (`src/panel.js`, `src/xr-ui.js`, `src/captions.js`, `src/chapters.js`, `src/xr-math.js`):**
+- **Comfort, Captions, Chapters & Controls (`src/panel.js`, `src/xr-ui.js`, `src/captions.js`, `src/chapters.js`, `src/spatial-audio.js`, `src/xr-math.js`):**
   - **Recliner / Lying-Down Recentering:** Squeeze (or **Recenter**) aligns both yaw and vertical pitch (with a ±15° upright horizon deadzone).
-  - **In-VR 3D Captions (`CC`):** Dedicated floating 3D caption quad that remains visible even when the control panel is hidden, with paged language selection and 3-tier `timedtext` / DOM fallback.
+  - **In-VR 3D Captions (`CC`):** Dedicated floating 3D caption quad that remains visible even when the control panel is hidden, with paged language selection (manual + auto-generated `asr` tracks) and 3-tier cached `timedtext` / DOM acquisition.
   - **Timeline Chapter Markers:** Displays chapter dividers on the seekbar and chapter titles on hover/scrub.
-  - **In-VR Menus & Controller Shortcuts:** Resolution selector (both MSE and `movie_player` flat/live), Projection switcher (`View`: Auto, 2D, 3D SBS/TB, 180 SBS/TB/Mono), playback speed, volume/mute, cinema screen zoom, opt-in head-tracked Spatial Audio toggle (**Off** by default, for 360° videos), left-stick seek/volume, and right-stick 30° snap-turn/cinema-zoom.
+  - **In-VR Menus & Controller Shortcuts:** Resolution selector (both MSE and `movie_player` flat/live), Projection switcher (`View`: Auto, 2D, 3D SBS/TB, 180 SBS/TB/Mono), playback speed, volume/mute, cinema screen zoom, opt-in head-tracked Spatial Audio toggle (**Off** by default; uses a lazy WebAudio HRTF spatializer on unified MSE 360°/VR videos and `setSphericalProperties` on direct playback), left-stick seek/volume, and right-stick 30° snap-turn/cinema-zoom.
 
 ### Known Notes & Limitations
 
 - **SteamVR Vulkan re-entry after page reload:** SteamVR on Steam Frame can intermittently hit a Vulkan shared-resource assertion on the first `requestSession` after a full tab reload (see [docs/steam-frame-notes.md](docs/steam-frame-notes.md)). Keeping `XRSession` persistent across SPA navigations avoids triggering this during normal browsing.
-- **Spatial audio in unified MSE mode:** Opt-in head-tracked spatial audio drives `movie_player.setSphericalProperties()` and is only enabled when YouTube's player is the active audio source on non-cinema spherical videos.
 
 ## Install
 
