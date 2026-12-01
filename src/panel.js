@@ -4,7 +4,13 @@ export const PANEL_HEIGHT = 312;
 export const qualityPageSize = count => count > 6 ? 4 : 6;
 export const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const font = (weight, size) => `${weight} ${size}px ${fontStack}`;
-const timeLabel = time => { const n = Math.max(0, Math.floor(time || 0)); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+const timeLabel = time => {
+  const neg = time < 0;
+  const n = Math.max(0, Math.floor(Math.abs(time) || 0));
+  const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = n % 60;
+  const body = h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  return neg ? `-${body}` : body;
+};
 const speedLabel = rate => `${Number((rate || 1).toFixed(2))}×`;
 function rounded(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
 function icon(c, name, x, y, size, color, angle = 0) {
@@ -48,7 +54,13 @@ function icon(c, name, x, y, size, color, angle = 0) {
 }
 
 export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverRatio, menu = false, menuPage = 0, now = 0 } = {}) {
-  const buttons = [], blocked = s.busy || !!s.error || !Number.isFinite(s.duration) || s.duration <= 0;
+  const isLive = !!s.isLive;
+  const seekStart = Number.isFinite(s.seekStart) ? s.seekStart : 0;
+  const seekEnd = Number.isFinite(s.seekEnd) ? s.seekEnd : (Number.isFinite(s.duration) ? s.duration : 0);
+  const span = Math.max(0, seekEnd - seekStart);
+  const transportBlocked = s.busy || !!s.error || (!isLive && !(span > 0));
+  const canSeek = !s.busy && !s.error && (s.seekable !== undefined ? !!s.seekable : span > 0) && span > 0;
+  const buttons = [], blocked = transportBlocked;
   const activeMenu = menu === true ? 'quality' : menu || '';
   const fit = (value, width) => {
     let text = String(value); if (c.measureText(text).width <= width) return text;
@@ -89,18 +101,38 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
     button('speed', speedLabel(s.playbackRate), 792, 32, 96, 72, { disabled: blocked });
   }
 
-  const elapsed = dragRatio == null ? s.time : dragRatio * s.duration;
-  const fraction = Math.max(0,Math.min(1,(elapsed || 0)/(s.duration || 1))), playhead = 128+768*fraction;
-  buttons.push({id:'seek',label:'Seek',x:128,y:114,w:768,h:72,disabled:blocked});
-  c.font=font(500,22); c.fillStyle=C.sub; c.textAlign='right'; c.fillText(timeLabel(elapsed),108,158);
-  c.textAlign='left'; c.fillText(timeLabel(s.duration),916,158);
+  const elapsed = isLive && !canSeek
+    ? seekEnd
+    : (dragRatio == null ? (s.time || 0) : seekStart + dragRatio * span);
+  const fraction = isLive && !canSeek
+    ? 1
+    : Math.max(0, Math.min(1, span > 0 ? (elapsed - seekStart) / span : 0));
+  const playhead = 128 + 768 * fraction;
+  const behindLive = isLive ? Math.max(0, seekEnd - elapsed) : 0;
+  const atLiveEdge = isLive && (!canSeek || behindLive < 12);
+  buttons.push({id:'seek',label:'Seek',x:128,y:114,w:768,h:72,disabled:!canSeek});
+  c.font=font(500,22); c.fillStyle=C.sub; c.textAlign='right';
+  const leftLabel = isLive ? (atLiveEdge ? 'LIVE' : timeLabel(-behindLive)) : timeLabel(elapsed);
+  c.fillText(leftLabel, 108, 158);
+  if (isLive) {
+    if (canSeek && !atLiveEdge) {
+      button('live-edge', '● LIVE', 904, 114, 108, 72, { bare: true, color: C.sub });
+    } else {
+      c.fillStyle = C.accent; c.font = font(600, 22); c.textAlign = 'left';
+      c.fillText('● LIVE', 912, 158);
+    }
+  } else {
+    c.textAlign='left'; c.fillText(timeLabel(seekEnd),916,158);
+  }
   rounded(c,128,146,768,8,4); c.fillStyle=C.track; c.fill();
-  if (fraction > 0) { rounded(c,128,146,Math.max(8,768*fraction),8,4); c.fillStyle=blocked?C.dim:C.accent; c.fill(); }
-  const seekHover = !blocked && (hovered.includes('seek') || dragRatio != null);
-  c.beginPath(); c.arc(playhead,150,seekHover?14:10,0,Math.PI*2); c.fillStyle=blocked?C.dim:C.text; c.fill();
+  if (fraction > 0) { rounded(c,128,146,Math.max(8,768*fraction),8,4); c.fillStyle=(!canSeek && !isLive) || transportBlocked ? C.dim : C.accent; c.fill(); }
+  const seekHover = canSeek && (hovered.includes('seek') || dragRatio != null);
+  c.beginPath(); c.arc(playhead,150,seekHover?14:10,0,Math.PI*2); c.fillStyle=(!canSeek && !isLive) || transportBlocked ? C.dim : C.text; c.fill();
   if (seekHover) {
     const ratio = dragRatio ?? hoverRatio ?? fraction;
-    c.font=font(600,22); c.fillStyle=C.text; c.textAlign='center'; c.fillText(timeLabel(ratio*s.duration),128+768*ratio,128);
+    const hoverTime = seekStart + ratio * span;
+    const tip = isLive ? ((seekEnd - hoverTime) < 12 ? 'LIVE' : timeLabel(-(seekEnd - hoverTime))) : timeLabel(hoverTime);
+    c.font=font(600,22); c.fillStyle=C.text; c.textAlign='center'; c.fillText(tip,128+768*ratio,128);
   }
   const quality = s.busy || s.error ? s.requestedQuality : s.quality;
   if (activeMenu === 'quality') {
@@ -138,10 +170,10 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
   } else {
     button('recenter','Recenter',48,204,200,72,{glyph:'recenter'});
     button('audio','',268,202,76,76,{glyph:s.muted?'muted':'volume'});
-    button('back','',366,202,76,76,{glyph:'back',disabled:blocked});
+    button('back','',366,202,76,76,{glyph:'back',disabled:!canSeek});
     if (s.error) button('retry','Retry',452,204,120,72,{fill:C.warn,color:C.surface});
-    else button('toggle','',466,194,92,92,{glyph:s.busy?'spin':s.paused?'play':'pause',primary:true,disabled:blocked});
-    button('forward','',582,202,76,76,{glyph:'forward',disabled:blocked});
+    else button('toggle','',466,194,92,92,{glyph:s.busy?'spin':s.paused?'play':'pause',primary:true,disabled:transportBlocked});
+    button('forward','',582,202,76,76,{glyph:'forward',disabled:!canSeek});
     button('quality',`${quality ? quality + 'p' : '…'} ▾`,700,204,150,72,{disabled:!s.qualities?.length});
     button('exit','Exit',866,204,110,72);
   }

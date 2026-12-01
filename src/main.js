@@ -7,6 +7,7 @@ import {
   fetchPlaylistsHub, fetchPlaylistItems, fetchActiveQueue, fetchContinuation
 } from './browse.js';
 import { BROWSE_PAGE_SIZE } from './xr-browse.js';
+import { parsePlayerQualities, parseCurrentPlayerQuality, computeTimelineState } from './player-state.js';
 import { version } from '../extension/manifest.json';
 import { colors, fontStack } from './theme.js';
 import { seekTarget } from './xr-math.js';
@@ -22,6 +23,7 @@ function install() {
   let video, source, stereo, spec, ui, loadController, browseController;
   let generation = 0, entryGeneration = 0, mode = 'auto', busy = false, error = '', status = '';
   let qualities = [], quality = 0, targetQuality = 1080, requestedQuality = 1080, xrSupported = false;
+  let playerQualityMap = new Map();
   let cinemaScale = 1, loadedVideoId = '', savedAutonav = null;
   let intendedPlaying = false, restorePlaying = false, started = false, navigating = false, detailsOpen = false;
   let removeVideoListeners = () => {};
@@ -46,15 +48,31 @@ function install() {
     return u.searchParams.get('v') || shorts?.[1] || '';
   };
   const activeVideo = () => (stereo?.unified ? stereo.video : video);
+  const timeline = (active = activeVideo()) => {
+    const mp = document.getElementById('movie_player');
+    const pr = mp?.getPlayerResponse?.() || window.ytInitialPlayerResponse;
+    const currentId = id();
+    const vd = (!currentId || !pr?.videoDetails?.videoId || pr.videoDetails.videoId === currentId) ? pr?.videoDetails : null;
+    return computeTimelineState(active, vd, mp?.getVideoData?.());
+  };
+  const syncPlayerQualities = () => {
+    if (stereo) return;
+    const mp = document.getElementById('movie_player');
+    const parsed = parsePlayerQualities(mp);
+    playerQualityMap = parsed.byHeight;
+    if (parsed.heights.length) qualities = parsed.heights;
+  };
   const state = () => {
     const active = activeVideo();
     const info = getCurrentVideoInfo();
+    const tl = timeline(active);
     browse.currentVideoId = info.videoId;
     return {
       title: info.title || 'YouTube WebXR',
       author: info.author || '',
       channelId: info.channelId || '',
       time: active?.currentTime || 0, duration: active?.duration || 0, paused: busy ? !intendedPlaying : active?.paused ?? true,
+      isLive: tl.isLive, seekable: tl.seekable, seekStart: tl.seekStart, seekEnd: tl.seekEnd,
       volume: active?.volume ?? 1, muted: !!active?.muted, playbackRate: active?.playbackRate || 1,
       cinema: !!spec?.cinema, cinemaScale,
       quality, qualities, requestedQuality, busy, error, status, layout: spec?.layout || 'VR',
@@ -315,6 +333,7 @@ function install() {
       if (mode !== 'auto' || (observedVR && !targetVideoId) || !targetVideoId) {
         metadata = source?.metadata || { container: 'Cinema', stereoMode: 0, projection: { type: 'cinema' }, pose: [0, 0, 0] };
         qualities = mode === 'auto' && observedVR ? [original.videoHeight].filter(h => h >= MIN_VR_HEIGHT) : [];
+        if (!qualities.length) syncPlayerQualities();
         await waitForFrame(original, controller.signal);
       } else {
         result = await resolver.resolve(targetVideoId, height, controller.signal, formats => {
@@ -325,8 +344,10 @@ function install() {
         if (result.cinemaDirect) {
           metadata = observedVR ? source.metadata : result.metadata;
           qualities = observedVR ? [original.videoHeight].filter(h => h >= MIN_VR_HEIGHT) : [];
+          if (!qualities.length) syncPlayerQualities();
           await waitForFrame(original, controller.signal);
         } else {
+          playerQualityMap = new Map();
           candidate = new LinkedVideo(original, result, e => mediaError(e, controller, token), controller.signal);
           await candidate.prepare(controller.signal);
           metadata = result.metadata;
@@ -337,7 +358,8 @@ function install() {
       controller.signal.throwIfAborted();
       if (token !== generation || original !== video) return;
       stereo = candidate; spec = nextSpec; loadedVideoId = targetVideoId;
-      quality = displayed.videoHeight;
+      quality = stereo ? (result?.format?.height || displayed.videoHeight)
+        : parseCurrentPlayerQuality(document.getElementById('movie_player'), displayed.videoHeight);
       if (preview && !player.session) player.preview(displayed, spec, ui.previewParent);
       else player.setSource(displayed, spec);
       busy = false; started = true; status = preview && !player.session ? 'Eye preview: left eye on the left, right eye on the right.' : `Playing ${quality}p`;
@@ -390,7 +412,8 @@ function install() {
   }
   async function seek(time) {
     const active = activeVideo();
-    if (!active || busy || error || !Number.isFinite(active.duration)) return;
+    const tl = timeline(active);
+    if (!active || busy || error || !tl.seekable) return;
     const token = generation, original = video;
     const controller = loadController;
     const playing = !active.paused;
@@ -400,15 +423,16 @@ function install() {
     controller?.signal.addEventListener('abort', cancel, { once: true });
     const timeout = setTimeout(() => seekController.abort(new Error('Seeking timed out. Try again.')), 30000);
     try {
+      const clamped = seekTarget(time, 0, tl.seekEnd, tl.seekStart);
       if (stereo?.unified) {
-        stereo.video.currentTime = seekTarget(time, 0, stereo.video.duration);
+        stereo.video.currentTime = clamped;
         stereo.stream.pump();
         await waitForFrame(stereo.video, seekController.signal);
         if (token !== generation) return;
         busy = false; status = `Playing ${quality}p`; update();
         if (playing) await stereo.video.play();
       } else {
-        original.currentTime = seekTarget(time, 0, original.duration);
+        original.currentTime = clamped;
         if (stereo) { stereo.video.currentTime = Math.min(original.currentTime, stereo.video.duration - .01); stereo.stream.pump(); }
         await Promise.all([waitForFrame(original, seekController.signal), ...(stereo ? [waitForFrame(stereo.video, seekController.signal)] : [])]);
         if (token !== generation) return;
@@ -473,7 +497,21 @@ function install() {
     }
     if (name === 'quality') {
       if (value === quality && !busy && !error) return;
-      if (player.session && qualities.includes(value)) { if (!busy && !error) intendedPlaying = !activeVideo().paused; prepare(value); }
+      if (player.session && qualities.includes(value)) {
+        if (!stereo && playerQualityMap.has(value)) {
+          const level = playerQualityMap.get(value);
+          const mp = document.getElementById('movie_player');
+          try {
+            mp?.setPlaybackQualityRange?.(level, level);
+            mp?.setPlaybackQuality?.(level);
+            requestedQuality = value; quality = value; status = `Playing ${value}p`;
+            remember(); update();
+          } catch {}
+          return;
+        }
+        if (!busy && !error) intendedPlaying = !activeVideo().paused;
+        prepare(value);
+      }
       return;
     }
     if (name === 'retry') return prepare(requestedQuality, !player.session);
@@ -507,8 +545,14 @@ function install() {
     if (name === 'toggle') {
       intendedPlaying = active.paused;
       if (intendedPlaying) active.play().catch(e => { error = e.message; status = error; update(); }); else active.pause();
+    } else if (name === 'live-edge') {
+      const tl = timeline(active);
+      if (tl.seekable) seek(Math.max(tl.seekStart, tl.seekEnd - 1));
     } else if (name === 'seek') seek(value);
-    else if (name === 'skip' || name === 'back' || name === 'forward') seek(seekTarget(active.currentTime, name === 'back' ? -10 : name === 'forward' ? 10 : value, active.duration));
+    else if (name === 'skip' || name === 'back' || name === 'forward') {
+      const tl = timeline(active);
+      if (tl.seekable) seek(seekTarget(active.currentTime, name === 'back' ? -10 : name === 'forward' ? 10 : value, tl.seekEnd, tl.seekStart));
+    }
     update();
   }
   function bindVideo(next) {
@@ -519,8 +563,24 @@ function install() {
         if (!busy && !error && !stereo?.holding && !stereo?.unified) intendedPlaying = !original.paused;
         update();
       };
-      original.addEventListener('play', changed); original.addEventListener('pause', changed);
-      removeVideoListeners = () => { original.removeEventListener('play', changed); original.removeEventListener('pause', changed); };
+      const onResize = () => {
+        if (!stereo && player.session && original.videoHeight > 0) {
+          quality = parseCurrentPlayerQuality(document.getElementById('movie_player'), original.videoHeight);
+          if (spec?.cinema) {
+            const aspect = cinemaAspect(original, spec.stereoMode);
+            if (Math.abs(aspect - spec.aspect) > 0.02) {
+              spec = { ...spec, aspect, meshes: [cinemaScreen(aspect, cinemaScale)] };
+              player.setSource(original, spec);
+            }
+          }
+          syncPlayerQualities();
+          update();
+        }
+      };
+      original.addEventListener('play', changed); original.addEventListener('pause', changed); original.addEventListener('resize', onResize);
+      removeVideoListeners = () => {
+        original.removeEventListener('play', changed); original.removeEventListener('pause', changed); original.removeEventListener('resize', onResize);
+      };
     }
   }
   function refresh() {

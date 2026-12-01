@@ -104,7 +104,12 @@ export class XRControls {
     if (!press) return;
     if (press.hit?.disabled) return;
     if (press.hit?.id === 'seek') {
-      if (!this.getState().busy) this.action('seek', (hit?.ratio ?? press.hit.ratio) * this.getState().duration);
+      const st = this.getState();
+      const start = Number.isFinite(st.seekStart) ? st.seekStart : 0;
+      const end = Number.isFinite(st.seekEnd) ? st.seekEnd : st.duration;
+      if (!st.busy && st.seekable !== false && Number.isFinite(end) && end > start) {
+        this.action('seek', start + (hit?.ratio ?? press.hit.ratio) * (end - start));
+      }
     } else if (hit?.id === press.hit?.id) {
       if (!hit) {
         if (this.isBrowseOpen()) this.action('browse-close');
@@ -183,6 +188,7 @@ export class XRControls {
     const spin = state.busy ? Math.floor(now / 66) : 0;
     const signature = JSON.stringify([state.title,state.author,state.channelId,state.status,state.busy,state.error,state.paused,state.quality,state.requestedQuality,state.qualities,
       state.layout,state.muted,Math.round((state.volume ?? 1)*100),state.playbackRate,state.cinema,Math.round((state.cinemaScale ?? 1)*100),
+      state.isLive,state.seekable,Math.floor(state.seekStart || 0),Math.floor(state.seekEnd || 0),
       Math.floor(state.time || 0),Math.floor(state.duration || 0),this.menu,this.menuPage,hovered,pressed,step(dragRatio),step(hoverRatio),spin]);
     if (signature === this.signature && now - this.paintedAt < 250) return;
     this.signature = signature; this.paintedAt = now;

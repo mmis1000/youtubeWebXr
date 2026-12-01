@@ -78,8 +78,9 @@ export function panelIntersection(ray, panel, width = 1.28, height = 0.39, texWi
     inside: Math.abs(x) <= width / 2 && Math.abs(y) <= height / 2 };
 }
 
-export function seekTarget(time, delta, duration) {
-  return Math.max(0, Math.min(Math.max(0, duration - 0.01), time + delta));
+export function seekTarget(time, delta, duration, min = 0) {
+  const hi = Math.max(min, duration - 0.01);
+  return Math.max(min, Math.min(hi, time + delta));
 }
 
 export function thumbstickDirection(axes, latched) {

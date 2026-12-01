@@ -5,8 +5,9 @@ import {
   extractBrowseItems, extractChannelTabs, extractChannelHeader,
   fetchAuthorView, fetchSubscriptions, fetchHistory, fetchPlaylistsHub, fetchContinuation
 } from '../src/browse.js';
-import { browseAnchorMatrix, panelIntersection, identity } from '../src/xr-math.js';
+import { browseAnchorMatrix, panelIntersection, identity, seekTarget } from '../src/xr-math.js';
 import { BROWSE_WIDTH, BROWSE_HEIGHT } from '../src/xr-browse.js';
+import { parsePlayerQualities, parseCurrentPlayerQuality, computeTimelineState } from '../src/player-state.js';
 
 test('parseCookie and buildAuthHeader generate valid SAPISIDHASH headers', async () => {
   const cookie = 'PREF=tz=Asia.Taipei; SAPISID=abc123; __Secure-1PAPISID=def456; __Secure-3PAPISID=ghi789';
@@ -190,4 +191,45 @@ test('browseAnchorMatrix faces lying-down viewer and maps rays to 1600x960 board
   ray[12] = bedPose[12]; ray[13] = bedPose[13]; ray[14] = bedPose[14];
   const hit = panelIntersection(ray, board, 1.92, 1.92 * (BROWSE_HEIGHT / BROWSE_WIDTH), BROWSE_WIDTH, BROWSE_HEIGHT);
   assert.ok(hit && hit.inside && Math.abs(hit.x - BROWSE_WIDTH / 2) < 1e-3 && Math.abs(hit.y - BROWSE_HEIGHT / 2) < 1e-3);
+});
+
+test('parsePlayerQualities and parseCurrentPlayerQuality bridge YouTube player quality levels for flat cinema/live', () => {
+  const mp = {
+    getAvailableQualityData: () => [
+      { quality: 'hd2160', qualityLabel: '2160p60', isPlayable: true },
+      { quality: 'hd1080', qualityLabel: '1080p60', isPlayable: true },
+      { quality: 'hd720', qualityLabel: '720p', isPlayable: true },
+      { quality: 'hd1440', qualityLabel: '1440p', isPlayable: false },
+      { quality: 'auto', qualityLabel: 'Auto', isPlayable: true }
+    ],
+    getPlaybackQuality: () => 'hd1080'
+  };
+  const { heights, byHeight } = parsePlayerQualities(mp);
+  assert.deepEqual(heights, [720, 1080, 2160]);
+  assert.equal(byHeight.get(2160), 'hd2160');
+  assert.equal(parseCurrentPlayerQuality(mp, 818), 1080);
+});
+
+test('computeTimelineState distinguishes VOD, Live with DVR, and Live without DVR', () => {
+  const ranges = (s, e) => ({ length: 1, start: () => s, end: () => e });
+  // VOD
+  const vod = computeTimelineState({ duration: 300, currentTime: 60, seekable: ranges(0, 300) }, { isLive: false });
+  assert.deepEqual(vod, { isLive: false, seekable: true, seekStart: 0, seekEnd: 300, dvrEnabled: false });
+
+  // Live WITH DVR (seekable window 1000..4600)
+  const liveDvr = computeTimelineState(
+    { duration: Infinity, currentTime: 4500, seekable: ranges(1000, 4600) },
+    { isLive: true, isLiveDvrEnabled: true }
+  );
+  assert.deepEqual(liveDvr, { isLive: true, seekable: true, seekStart: 1000, seekEnd: 4600, dvrEnabled: true });
+  assert.equal(seekTarget(1005, -10, liveDvr.seekEnd, liveDvr.seekStart), 1000);
+
+  // Live WITHOUT DVR (explicit isLiveDvrEnabled: false, or tiny live buffer)
+  const liveNoDvr = computeTimelineState(
+    { duration: Infinity, currentTime: 4600, seekable: ranges(4590, 4600) },
+    { isLive: true, isLiveDvrEnabled: false }
+  );
+  assert.equal(liveNoDvr.isLive, true);
+  assert.equal(liveNoDvr.seekable, false);
+  assert.equal(liveNoDvr.dvrEnabled, false);
 });
