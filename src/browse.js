@@ -97,16 +97,37 @@ function pickThumbnail(thumbnails, videoId = '') {
   return videoId ? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` : '';
 }
 
+export function formatUpcomingDate(epochSec) {
+  const sec = Number(epochSec);
+  if (!Number.isFinite(sec) || sec <= 0) return '';
+  const d = new Date(sec * 1000);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function parseClassicVideo(v, fallbackAuthor = '', fallbackChannelId = '') {
   if (!v?.videoId || !/^[\w-]{11}$/.test(v.videoId)) return null;
   const ownerRuns = v.ownerText?.runs || v.shortBylineText?.runs || v.longBylineText?.runs || [];
   const author = readText(v.ownerText) || readText(v.shortBylineText) || readText(v.longBylineText) || fallbackAuthor;
   const channelId = ownerRuns.find(r => r?.navigationEndpoint?.browseEndpoint?.browseId?.startsWith('UC'))?.navigationEndpoint?.browseEndpoint?.browseId
     || v.channelId || fallbackChannelId;
-  const duration = readText(v.lengthText)
-    || readText(v.thumbnailOverlays?.find(o => o.thumbnailOverlayTimeStatusRenderer)?.thumbnailOverlayTimeStatusRenderer?.text);
-  const isLive = /live/i.test(duration)
-    || Boolean(v.badges?.some(b => /live/i.test(readText(b.metadataBadgeRenderer?.label))));
+  const timeOverlay = v.thumbnailOverlays?.find(o => o.thumbnailOverlayTimeStatusRenderer)?.thumbnailOverlayTimeStatusRenderer;
+  const duration = readText(v.lengthText) || readText(timeOverlay?.text);
+  const upcomingStart = Number(v.upcomingEventData?.startTime) || 0;
+  const isUpcoming = upcomingStart > 0
+    || timeOverlay?.style === 'UPCOMING'
+    || Boolean(v.badges?.some(b => b.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_UPCOMING'));
+  const isLive = !isUpcoming && (
+    timeOverlay?.style === 'LIVE'
+    || Boolean(v.badges?.some(b =>
+      b.metadataBadgeRenderer?.style === 'BADGE_STYLE_TYPE_LIVE_NOW'
+      || b.metadataBadgeRenderer?.icon?.iconType === 'LIVE'
+      || /\blive\b|直播中|ライブ/i.test(readText(b.metadataBadgeRenderer?.label))))
+    || /\blive\b|直播中|ライブ/i.test(duration)
+  );
+  const upcomingDate = isUpcoming ? formatUpcomingDate(upcomingStart) : '';
+  const upcomingLabel = isUpcoming ? (upcomingDate ? `LIVE ${upcomingDate}` : 'UPCOMING') : '';
   const resume = v.thumbnailOverlays?.find(o => o.thumbnailOverlayResumePlaybackRenderer)
     ?.thumbnailOverlayResumePlaybackRenderer?.percentDurationWatched || 0;
   const metaParts = [readText(v.shortViewCountText) || readText(v.viewCountText), readText(v.publishedTimeText)].filter(Boolean);
@@ -118,8 +139,10 @@ function parseClassicVideo(v, fallbackAuthor = '', fallbackChannelId = '') {
     author,
     channelId,
     thumbnail: pickThumbnail(v.thumbnail?.thumbnails, v.videoId),
-    duration: isLive ? 'LIVE' : duration,
+    duration: isLive ? 'LIVE' : isUpcoming ? upcomingLabel : duration,
     isLive,
+    isUpcoming,
+    upcomingStart,
     resumePercent: Math.max(0, Math.min(100, Number(resume) || 0)),
     meta: metaParts.join(' · ')
   };
@@ -181,10 +204,25 @@ function parseLockup(lockup, fallbackAuthor = '', fallbackChannelId = '') {
   if (!/^[\w-]{11}$/.test(videoId)) return null;
   const thumbVM = lockup.contentImage?.thumbnailViewModel;
   const overlays = thumbVM?.overlays || [];
-  const duration = overlays.map(o => readText(o?.thumbnailOverlayBadgeViewModel?.thumbnailBadges?.[0]?.thumbnailBadgeViewModel?.text)).find(Boolean) || '';
+  const badges = overlays.flatMap(o => o?.thumbnailOverlayBadgeViewModel?.thumbnailBadges || [])
+    .map(b => b?.thumbnailBadgeViewModel).filter(Boolean);
+  const duration = badges.map(b => readText(b.text)).find(Boolean) || '';
   const progress = overlays.find(o => o?.thumbnailBottomOverlayViewModel?.progressBar?.thumbnailOverlayProgressBarViewModel)
     ?.thumbnailBottomOverlayViewModel?.progressBar?.thumbnailOverlayProgressBarViewModel?.startPercent || 0;
-  const isLive = /live/i.test(duration);
+  const upcomingStart = Number(lockup.upcomingEventData?.startTime) || 0;
+  const scheduledPart = parts.slice(1).find(p => /scheduled|premieres|預定|公開予定|即將/i.test(p)) || '';
+  const isUpcoming = upcomingStart > 0
+    || badges.some(b => b.badgeStyle === 'THUMBNAIL_OVERLAY_BADGE_STYLE_UPCOMING')
+    || /upcoming|首播|即將直播|公開予定/i.test(duration)
+    || Boolean(scheduledPart);
+  const isLive = !isUpcoming && (
+    badges.some(b => b.badgeStyle === 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' || b.icon?.sources?.some(s => s?.clientResource?.imageName === 'LIVE'))
+    || /\blive\b|直播中|ライブ/i.test(duration)
+  );
+  const upcomingDate = isUpcoming ? formatUpcomingDate(upcomingStart) : '';
+  const upcomingLabel = isUpcoming
+    ? (upcomingDate ? `LIVE ${upcomingDate}` : (scheduledPart || 'UPCOMING'))
+    : '';
   return {
     kind: 'video',
     videoId,
@@ -193,8 +231,10 @@ function parseLockup(lockup, fallbackAuthor = '', fallbackChannelId = '') {
     author,
     channelId,
     thumbnail: pickThumbnail(thumbVM?.image?.sources, videoId),
-    duration: isLive ? 'LIVE' : duration,
+    duration: isLive ? 'LIVE' : isUpcoming ? upcomingLabel : duration,
     isLive,
+    isUpcoming,
+    upcomingStart,
     resumePercent: Math.max(0, Math.min(100, Number(progress) || 0)),
     meta: parts.slice(1).join(' · ')
   };

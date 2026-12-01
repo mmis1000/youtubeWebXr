@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseCookie, buildAuthHeader, isSignedIn,
+  parseCookie, buildAuthHeader, isSignedIn, formatUpcomingDate,
   extractBrowseItems, extractChannelTabs, extractChannelHeader,
   fetchAuthorView, fetchSubscriptions, fetchHistory, fetchPlaylistsHub, fetchContinuation
 } from '../src/browse.js';
@@ -238,4 +238,82 @@ test('computeTimelineState distinguishes VOD, Live with DVR, and Live without DV
   assert.equal(liveNoDvr.dvrEnabled, false);
   assert.equal(liveNoDvr.atLiveHead, true);
   assert.equal(liveNoDvr.seekEnd, 4290);
+});
+
+test('extractBrowseItems labels live and upcoming scheduled streams on thumbnails', () => {
+  const scheduledEpoch = Math.floor(new Date(2026, 11, 5, 20, 30, 0).getTime() / 1000);
+  assert.equal(formatUpcomingDate(scheduledEpoch), '2026/12/05 20:30');
+  const payload = {
+    contents: [
+      {
+        videoRenderer: {
+          videoId: 'LiveNow0001',
+          title: { simpleText: 'Localized Live Stream' },
+          thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'LIVE', text: { simpleText: '直播中' } } }],
+          badges: [{ metadataBadgeRenderer: { style: 'BADGE_STYLE_TYPE_LIVE_NOW', label: '直播中' } }]
+        }
+      },
+      {
+        videoRenderer: {
+          videoId: 'Upcoming001',
+          title: { simpleText: 'Scheduled Stream' },
+          upcomingEventData: { startTime: String(scheduledEpoch) },
+          thumbnailOverlays: [{ thumbnailOverlayTimeStatusRenderer: { style: 'UPCOMING', text: { simpleText: '即將直播' } } }]
+        }
+      },
+      {
+        lockupViewModel: {
+          contentId: 'LockupLive1',
+          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+          metadata: { lockupMetadataViewModel: { title: { content: 'Lockup Live' } } },
+          contentImage: {
+            thumbnailViewModel: {
+              overlays: [{
+                thumbnailOverlayBadgeViewModel: {
+                  thumbnailBadges: [{ thumbnailBadgeViewModel: { text: '直播中', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' } }]
+                }
+              }]
+            }
+          }
+        }
+      },
+      {
+        lockupViewModel: {
+          contentId: 'LockupUp001',
+          contentType: 'LOCKUP_CONTENT_TYPE_VIDEO',
+          metadata: {
+            lockupMetadataViewModel: {
+              title: { content: 'Lockup Upcoming' },
+              metadata: { contentMetadataViewModel: { metadataRows: [{ metadataParts: [{ text: { content: 'Ch' } }, { text: { content: 'Scheduled for 12/06/26, 9:00 PM' } }] }] } }
+            }
+          },
+          contentImage: {
+            thumbnailViewModel: {
+              overlays: [{
+                thumbnailOverlayBadgeViewModel: {
+                  thumbnailBadges: [{ thumbnailBadgeViewModel: { text: 'UPCOMING', badgeStyle: 'THUMBNAIL_OVERLAY_BADGE_STYLE_UPCOMING' } }]
+                }
+              }]
+            }
+          }
+        }
+      }
+    ]
+  };
+  const { items } = extractBrowseItems(payload);
+  assert.equal(items.length, 4);
+  assert.equal(items[0].isLive, true);
+  assert.equal(items[0].isUpcoming, false);
+  assert.equal(items[0].duration, 'LIVE');
+
+  assert.equal(items[1].isLive, false);
+  assert.equal(items[1].isUpcoming, true);
+  assert.equal(items[1].duration, 'LIVE 2026/12/05 20:30');
+
+  assert.equal(items[2].isLive, true);
+  assert.equal(items[2].duration, 'LIVE');
+
+  assert.equal(items[3].isLive, false);
+  assert.equal(items[3].isUpcoming, true);
+  assert.equal(items[3].duration, 'Scheduled for 12/06/26, 9:00 PM');
 });

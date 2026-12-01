@@ -202,14 +202,17 @@ export function paintBrowse(c, state, { hovered = [], pressed = [], thumbnails =
       }
       c.restore();
 
-      // Duration / LIVE / Playlist badge
+      // Duration / LIVE / Upcoming / Playlist badge
       if (item.duration) {
         c.font = font(600, 18);
-        const bw = Math.min(130, c.measureText(item.duration).width + 18);
+        const badgeText = item.isLive ? '● LIVE' : item.duration;
+        const maxBadgeW = cardW - 28;
+        const bw = Math.min(maxBadgeW, c.measureText(badgeText).width + 20);
         rounded(c, x + cardW - bw - 14, y + thumbH - 34, bw, 26, 6);
-        c.fillStyle = item.isLive ? C.accent : 'rgba(15,17,22,0.88)'; c.fill();
+        c.fillStyle = item.isLive ? C.accent : item.isUpcoming ? 'rgba(37,99,235,0.94)' : 'rgba(15,17,22,0.88)';
+        c.fill();
         c.fillStyle = C.text; c.textAlign = 'center'; c.textBaseline = 'middle';
-        c.fillText(fit(item.duration, bw - 10), x + cardW - bw / 2 - 14, y + thumbH - 21);
+        c.fillText(fit(badgeText, bw - 12), x + cardW - bw / 2 - 14, y + thumbH - 21);
         c.textBaseline = 'alphabetic';
       }
 
