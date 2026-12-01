@@ -45,22 +45,36 @@ export function parseCurrentPlayerQuality(mp, fallbackHeight = 0) {
   return fallbackHeight;
 }
 
-export function computeTimelineState(video, videoDetails = null, videoData = null) {
-  if (!video) return { isLive: false, seekable: false, seekStart: 0, seekEnd: 0, dvrEnabled: false };
+export function computeTimelineState(video, videoDetails = null, videoData = null, progressState = null) {
+  if (!video) return { isLive: false, seekable: false, seekStart: 0, seekEnd: 0, dvrEnabled: false, atLiveHead: false };
   const duration = video.duration;
   const isLive = Boolean(videoDetails?.isLive || videoData?.isLive || duration === Infinity);
   let seekStart = 0, seekEnd = Number.isFinite(duration) && duration > 0 ? duration : 0;
   let hasSeekable = false;
-  try {
-    const s = video.seekable;
-    if (s && s.length > 0) {
-      const s0 = s.start(0), s1 = s.end(s.length - 1);
-      if (Number.isFinite(s0) && Number.isFinite(s1) && s1 >= s0) {
-        hasSeekable = true;
-        if (isLive) { seekStart = s0; seekEnd = s1; }
+
+  // Prefer YouTube's movie_player.getProgressState() when available: on manifestless livestreams,
+  // <video>.duration and <video>.seekable.end(0) are padded +3600s past the real live edge!
+  const hasProgressRange = progressState
+    && Number.isFinite(progressState.seekableStart)
+    && Number.isFinite(progressState.seekableEnd)
+    && progressState.seekableEnd >= progressState.seekableStart;
+
+  if (isLive && hasProgressRange) {
+    seekStart = progressState.seekableStart;
+    seekEnd = progressState.seekableEnd;
+    hasSeekable = true;
+  } else {
+    try {
+      const s = video.seekable;
+      if (s && s.length > 0) {
+        const s0 = s.start(0), s1 = s.end(s.length - 1);
+        if (Number.isFinite(s0) && Number.isFinite(s1) && s1 >= s0) {
+          hasSeekable = true;
+          if (isLive) { seekStart = s0; seekEnd = s1; }
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   if (!isLive) {
     return {
@@ -68,20 +82,26 @@ export function computeTimelineState(video, videoDetails = null, videoData = nul
       seekable: Number.isFinite(seekEnd) && seekEnd > 0,
       seekStart: 0,
       seekEnd,
-      dvrEnabled: false
+      dvrEnabled: false,
+      atLiveHead: false
     };
   }
 
-  // Live video: two modes — DVR enabled (seekable window > 15s and isLiveDvrEnabled !== false)
+  // Live video: two modes — DVR enabled (allowSeeking + allowLiveDvr + seekable window > 15s)
   // vs. non-DVR (live edge only, seeking disabled while Play/Pause remains active).
   const span = Math.max(0, seekEnd - seekStart);
-  const explicitNoDvr = videoDetails?.isLiveDvrEnabled === false;
+  const explicitNoDvr = progressState?.allowSeeking === false
+    || videoData?.allowLiveDvr === false
+    || videoDetails?.isLiveDvrEnabled === false;
   const dvrEnabled = !explicitNoDvr && hasSeekable && span > 15;
+  const current = Number.isFinite(progressState?.current) ? progressState.current : (video.currentTime || 0);
+  const atLiveHead = !dvrEnabled || Boolean(progressState?.isAtLiveHead) || (seekEnd - current) < 12;
   return {
     isLive: true,
     seekable: dvrEnabled,
     seekStart: dvrEnabled ? seekStart : 0,
-    seekEnd: dvrEnabled ? seekEnd : Math.max(seekEnd, video.currentTime || 0),
-    dvrEnabled
+    seekEnd: dvrEnabled ? seekEnd : Math.max(seekEnd, current),
+    dvrEnabled,
+    atLiveHead
   };
 }

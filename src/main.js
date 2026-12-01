@@ -53,7 +53,8 @@ function install() {
     const pr = mp?.getPlayerResponse?.() || window.ytInitialPlayerResponse;
     const currentId = id();
     const vd = (!currentId || !pr?.videoDetails?.videoId || pr.videoDetails.videoId === currentId) ? pr?.videoDetails : null;
-    return computeTimelineState(active, vd, mp?.getVideoData?.());
+    const progress = !stereo ? mp?.getProgressState?.() : null;
+    return computeTimelineState(active, vd, mp?.getVideoData?.(), progress);
   };
   const syncPlayerQualities = () => {
     if (stereo) return;
@@ -72,7 +73,7 @@ function install() {
       author: info.author || '',
       channelId: info.channelId || '',
       time: active?.currentTime || 0, duration: active?.duration || 0, paused: busy ? !intendedPlaying : active?.paused ?? true,
-      isLive: tl.isLive, seekable: tl.seekable, seekStart: tl.seekStart, seekEnd: tl.seekEnd,
+      isLive: tl.isLive, seekable: tl.seekable, seekStart: tl.seekStart, seekEnd: tl.seekEnd, atLiveHead: tl.atLiveHead,
       volume: active?.volume ?? 1, muted: !!active?.muted, playbackRate: active?.playbackRate || 1,
       cinema: !!spec?.cinema, cinemaScale,
       quality, qualities, requestedQuality, busy, error, status, layout: spec?.layout || 'VR',
@@ -324,13 +325,18 @@ function install() {
     player.setSource(null);
     const controller = loadController = new AbortController();
     const timeout = setTimeout(() => controller.abort(new Error('Preparing video timed out. Try again.')), 30000);
-    requestedQuality = height; busy = true; error = ''; status = `Loading ${height}p…`; quality = 0;
-    original.pause(); update();
+    const tlInit = timeline(original);
+    const isDirectLive = tlInit.isLive && !(source?.metadata?.projection && [0,1,2,3,4].includes(source.metadata.stereoMode));
+    requestedQuality = height; busy = true; error = ''; status = isDirectLive ? 'Loading live stream…' : `Loading ${height}p…`; quality = 0;
+    // Do not pause YouTube's manifestless live <video> directly during entry; pausing/resuming
+    // the raw element desyncs YouTube's live MSE controller and can stall playback.
+    if (!isDirectLive) original.pause();
+    update();
     let candidate;
     try {
       let metadata, result;
       const observedVR = source?.metadata?.projection && [0,1,2,3,4].includes(source.metadata.stereoMode);
-      if (mode !== 'auto' || (observedVR && !targetVideoId) || !targetVideoId) {
+      if (isDirectLive || mode !== 'auto' || (observedVR && !targetVideoId) || !targetVideoId) {
         metadata = source?.metadata || { container: 'Cinema', stereoMode: 0, projection: { type: 'cinema' }, pose: [0, 0, 0] };
         qualities = mode === 'auto' && observedVR ? [original.videoHeight].filter(h => h >= MIN_VR_HEIGHT) : [];
         if (!qualities.length) syncPlayerQualities();
@@ -432,12 +438,20 @@ function install() {
         busy = false; status = `Playing ${quality}p`; update();
         if (playing) await stereo.video.play();
       } else {
-        original.currentTime = clamped;
+        const mp = document.getElementById('movie_player');
+        if (!stereo && tl.isLive && typeof mp?.seekTo === 'function') {
+          mp.seekTo(clamped, true);
+        } else {
+          original.currentTime = clamped;
+        }
         if (stereo) { stereo.video.currentTime = Math.min(original.currentTime, stereo.video.duration - .01); stereo.stream.pump(); }
         await Promise.all([waitForFrame(original, seekController.signal), ...(stereo ? [waitForFrame(stereo.video, seekController.signal)] : [])]);
         if (token !== generation) return;
         busy = false; status = `Playing ${quality}p`; update();
-        if (playing) { await original.play(); stereo?.sync(); }
+        if (playing) {
+          if (!stereo && tl.isLive && typeof mp?.playVideo === 'function') mp.playVideo();
+          else { await original.play(); stereo?.sync(); }
+        }
       }
     } catch (e) {
       if (token === generation) { busy = false; error = e.message; status = error; update(); }
@@ -544,7 +558,11 @@ function install() {
     if (busy || error || !active) return;
     if (name === 'toggle') {
       intendedPlaying = active.paused;
-      if (intendedPlaying) active.play().catch(e => { error = e.message; status = error; update(); }); else active.pause();
+      const mp = document.getElementById('movie_player');
+      if (!stereo && timeline(active).isLive && typeof mp?.playVideo === 'function' && typeof mp?.pauseVideo === 'function') {
+        if (intendedPlaying) mp.playVideo(); else mp.pauseVideo();
+      } else if (intendedPlaying) active.play().catch(e => { error = e.message; status = error; update(); });
+      else active.pause();
     } else if (name === 'live-edge') {
       const tl = timeline(active);
       if (tl.seekable) seek(Math.max(tl.seekStart, tl.seekEnd - 1));

@@ -109,7 +109,7 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
     : Math.max(0, Math.min(1, span > 0 ? (elapsed - seekStart) / span : 0));
   const playhead = 128 + 768 * fraction;
   const behindLive = isLive ? Math.max(0, seekEnd - elapsed) : 0;
-  const atLiveEdge = isLive && (!canSeek || behindLive < 12);
+  const atLiveEdge = isLive && (!canSeek || (dragRatio == null && s.atLiveHead) || behindLive < 12);
   buttons.push({id:'seek',label:'Seek',x:128,y:114,w:768,h:72,disabled:!canSeek});
   c.font=font(500,22); c.fillStyle=C.sub; c.textAlign='right';
   const leftLabel = isLive ? (atLiveEdge ? 'LIVE' : timeLabel(-behindLive)) : timeLabel(elapsed);

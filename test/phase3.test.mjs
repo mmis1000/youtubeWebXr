@@ -214,22 +214,28 @@ test('computeTimelineState distinguishes VOD, Live with DVR, and Live without DV
   const ranges = (s, e) => ({ length: 1, start: () => s, end: () => e });
   // VOD
   const vod = computeTimelineState({ duration: 300, currentTime: 60, seekable: ranges(0, 300) }, { isLive: false });
-  assert.deepEqual(vod, { isLive: false, seekable: true, seekStart: 0, seekEnd: 300, dvrEnabled: false });
+  assert.deepEqual(vod, { isLive: false, seekable: true, seekStart: 0, seekEnd: 300, dvrEnabled: false, atLiveHead: false });
 
-  // Live WITH DVR (seekable window 1000..4600)
+  // Live WITH DVR using YouTube's getProgressState() (ignores +3600s padded <video>.duration!)
   const liveDvr = computeTimelineState(
-    { duration: Infinity, currentTime: 4500, seekable: ranges(1000, 4600) },
-    { isLive: true, isLiveDvrEnabled: true }
+    { duration: 7784, currentTime: 4184, seekable: ranges(0, 7784) },
+    { isLive: true, isLiveDvrEnabled: true },
+    { isLive: true, allowLiveDvr: true },
+    { allowSeeking: true, seekableStart: 0, seekableEnd: 4184, current: 4184, isAtLiveHead: true }
   );
-  assert.deepEqual(liveDvr, { isLive: true, seekable: true, seekStart: 1000, seekEnd: 4600, dvrEnabled: true });
-  assert.equal(seekTarget(1005, -10, liveDvr.seekEnd, liveDvr.seekStart), 1000);
+  assert.deepEqual(liveDvr, { isLive: true, seekable: true, seekStart: 0, seekEnd: 4184, dvrEnabled: true, atLiveHead: true });
+  assert.equal(seekTarget(5, -10, liveDvr.seekEnd, liveDvr.seekStart), 0);
 
-  // Live WITHOUT DVR (explicit isLiveDvrEnabled: false, or tiny live buffer)
+  // Live WITHOUT DVR (allowSeeking: false, allowLiveDvr: false, padded +3600s duration)
   const liveNoDvr = computeTimelineState(
-    { duration: Infinity, currentTime: 4600, seekable: ranges(4590, 4600) },
-    { isLive: true, isLiveDvrEnabled: false }
+    { duration: 7890, currentTime: 4290, seekable: ranges(0, 7890) },
+    { isLive: true, isLiveDvrEnabled: false },
+    { isLive: true, allowLiveDvr: false },
+    { allowSeeking: false, seekableStart: 0, seekableEnd: 4290, current: 4290, isAtLiveHead: true }
   );
   assert.equal(liveNoDvr.isLive, true);
   assert.equal(liveNoDvr.seekable, false);
   assert.equal(liveNoDvr.dvrEnabled, false);
+  assert.equal(liveNoDvr.atLiveHead, true);
+  assert.equal(liveNoDvr.seekEnd, 4290);
 });
