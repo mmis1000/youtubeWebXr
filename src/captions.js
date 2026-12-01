@@ -113,38 +113,98 @@ export function readDomCaptionText() {
   return lines.join('\n');
 }
 
+export function matchPlayerCaptionTrack(mp, track) {
+  if (!track) return null;
+  const list = mp?.getOption?.('captions', 'tracklist');
+  if (Array.isArray(list) && list.length) {
+    const byVss = list.find(t => t?.vss_id && t.vss_id === track.id);
+    if (byVss) return byVss;
+    const byLangKind = list.find(t => t?.languageCode === track.lang && (t.kind === 'asr') === Boolean(track.isAuto));
+    if (byLangKind) return byLangKind;
+    const byLang = list.find(t => t?.languageCode === track.lang);
+    if (byLang) return byLang;
+  }
+  return {
+    languageCode: track.lang,
+    kind: track.isAuto ? 'asr' : '',
+    vss_id: track.id,
+  };
+}
+
 export function observeTimedText(onPayload) {
-  if (typeof XMLHttpRequest === 'undefined') return () => {};
-  const origOpen = XMLHttpRequest.prototype.open;
-  const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    this.__ytxrCaptionUrl = typeof url === 'string' ? url : String(url || '');
-    return origOpen.call(this, method, url, ...rest);
+  const handleText = (url, text) => {
+    try {
+      if (!text || text[0] !== '{') return;
+      const cues = parseJson3Captions(JSON.parse(text));
+      if (!cues.length) return;
+      const parsed = new URL(url, typeof location !== 'undefined' ? location.href : 'https://www.youtube.com');
+      onPayload({
+        videoId: parsed.searchParams.get('v') || '',
+        lang: parsed.searchParams.get('lang') || '',
+        kind: parsed.searchParams.get('kind') || '',
+        name: parsed.searchParams.get('name') || '',
+        tlang: parsed.searchParams.get('tlang') || '',
+        cues,
+      });
+    } catch {}
   };
-  XMLHttpRequest.prototype.send = function(...args) {
-    const url = this.__ytxrCaptionUrl || '';
-    if (url.includes('/api/timedtext')) {
-      this.addEventListener('load', () => {
-        try {
-          const text = typeof this.responseText === 'string' ? this.responseText : '';
-          if (!text || text[0] !== '{') return;
-          const cues = parseJson3Captions(JSON.parse(text));
-          if (cues.length) {
-            const parsed = new URL(url, location.href);
-            onPayload({
-              videoId: parsed.searchParams.get('v') || '',
-              lang: parsed.searchParams.get('lang') || '',
-              kind: parsed.searchParams.get('kind') || '',
-              cues,
-            });
-          }
-        } catch {}
-      }, { once: true });
-    }
-    return origSend.apply(this, args);
-  };
-  return () => {
-    XMLHttpRequest.prototype.open = origOpen;
-    XMLHttpRequest.prototype.send = origSend;
-  };
+
+  let restoreXhr = () => {};
+  if (typeof XMLHttpRequest !== 'undefined') {
+    const origOpen = XMLHttpRequest.prototype.open;
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url, ...rest) {
+      this.__ytxrCaptionUrl = typeof url === 'string' ? url : String(url || '');
+      return origOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function(...args) {
+      const url = this.__ytxrCaptionUrl || '';
+      if (url.includes('/api/timedtext')) {
+        this.addEventListener('load', () => {
+          try {
+            let text = '';
+            if (this.responseType === '' || this.responseType === 'text') {
+              text = typeof this.responseText === 'string' ? this.responseText : '';
+            } else if (this.responseType === 'json' && this.response) {
+              const cues = parseJson3Captions(this.response);
+              if (cues.length) {
+                const parsed = new URL(url, typeof location !== 'undefined' ? location.href : 'https://www.youtube.com');
+                onPayload({
+                  videoId: parsed.searchParams.get('v') || '',
+                  lang: parsed.searchParams.get('lang') || '',
+                  kind: parsed.searchParams.get('kind') || '',
+                  name: parsed.searchParams.get('name') || '',
+                  tlang: parsed.searchParams.get('tlang') || '',
+                  cues,
+                });
+              }
+              return;
+            }
+            handleText(url, text);
+          } catch {}
+        }, { once: true });
+      }
+      return origSend.apply(this, args);
+    };
+    restoreXhr = () => {
+      XMLHttpRequest.prototype.open = origOpen;
+      XMLHttpRequest.prototype.send = origSend;
+    };
+  }
+
+  let restoreFetch = () => {};
+  if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
+    const origFetch = window.fetch;
+    window.fetch = function(input, init) {
+      const url = typeof input === 'string' ? input : input?.url || '';
+      const p = origFetch.apply(this, arguments);
+      if (url.includes('/api/timedtext')) {
+        p.then(res => res?.ok && res.clone().text().then(t => handleText(url, t)).catch(() => {})).catch(() => {});
+      }
+      return p;
+    };
+    restoreFetch = () => { window.fetch = origFetch; };
+  }
+
+  return () => { restoreXhr(); restoreFetch(); };
 }

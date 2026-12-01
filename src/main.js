@@ -8,8 +8,9 @@ import {
 } from './browse.js';
 import { BROWSE_PAGE_SIZE } from './xr-browse.js';
 import { parsePlayerQualities, parseCurrentPlayerQuality, computeTimelineState } from './player-state.js';
-import { extractCaptionTracks, fetchCaptionTrack, activeCaptionText, observeTimedText, readDomCaptionText } from './captions.js';
+import { extractCaptionTracks, fetchCaptionTrack, activeCaptionText, observeTimedText, readDomCaptionText, matchPlayerCaptionTrack } from './captions.js';
 import { extractChapters } from './chapters.js';
+import { SpatialAudioRig } from './spatial-audio.js';
 import { version } from '../extension/manifest.json';
 import { colors, fontStack } from './theme.js';
 import { seekTarget, sphericalAngles } from './xr-math.js';
@@ -28,8 +29,10 @@ function install() {
   let playerQualityMap = new Map();
   let cinemaScale = 1, loadedVideoId = '', savedAutonav = null;
   let captionTracks = [], captionTrackId = '', captionCues = [], captionGen = 0;
+  const timedTextCache = new Map();
   let chapters = [], extrasVideoId = '';
   let spatialAudio = false, lastSpatialAt = 0;
+  const spatialRig = new SpatialAudioRig();
   let intendedPlaying = false, restorePlaying = false, started = false, navigating = false, detailsOpen = false;
   let removeVideoListeners = () => {};
   const resolver = new StereoResolver();
@@ -83,11 +86,15 @@ function install() {
       extrasVideoId = currentId;
       captionTrackId = ''; captionCues = []; ++captionGen;
       captionTracks = extractCaptionTracks(pr);
+      if (captionTracks.length) { try { mp?.loadModule?.('captions'); } catch {} }
       chapters = extractChapters(appData, pr.videoDetails.shortDescription || '', dur);
     } else {
       if (!captionTracks.length) {
         const tracks = extractCaptionTracks(pr);
-        if (tracks.length) captionTracks = tracks;
+        if (tracks.length) {
+          captionTracks = tracks;
+          try { mp?.loadModule?.('captions'); } catch {}
+        }
       }
       if (!chapters.length) {
         const nextChapters = extractChapters(appData, pr.videoDetails.shortDescription || '', dur);
@@ -96,17 +103,46 @@ function install() {
     }
   };
   const resetSpatialAudio = () => {
+    spatialRig.setEnabled(false);
     try {
       document.getElementById('movie_player')?.setSphericalProperties?.({ yaw: 0, pitch: 0, roll: 0 });
     } catch {}
   };
-  observeTimedText(({ videoId, lang, kind, cues }) => {
-    if (!captionTrackId || !cues?.length) return;
+  const countTracksForLang = lang => captionTracks.filter(t => t.lang === lang).length;
+  const trackCacheKey = (videoId, track) => {
+    const kind = track.isAuto ? 'asr' : '';
+    let name = '';
+    try { name = new URL(track.baseUrl, 'https://www.youtube.com').searchParams.get('name') || ''; } catch {}
+    return `${videoId}|${track.lang}|${kind}|${name}`;
+  };
+  const lookupCachedCaptions = (videoId, track) => {
+    if (!videoId || !track) return null;
+    const exactKey = trackCacheKey(videoId, track);
+    if (timedTextCache.has(exactKey)) return timedTextCache.get(exactKey);
+    if (countTracksForLang(track.lang) === 1) {
+      const looseKey = `${videoId}|${track.lang}`;
+      if (timedTextCache.has(looseKey)) return timedTextCache.get(looseKey);
+    }
+    return null;
+  };
+  observeTimedText(({ videoId, lang, kind, name, tlang, cues }) => {
+    if (!cues?.length || tlang) return;
+    const vid = videoId || id();
+    if (vid && lang) {
+      if (timedTextCache.size > 24) timedTextCache.clear();
+      timedTextCache.set(`${vid}|${lang}|${kind || ''}|${name || ''}`, cues);
+      if (!timedTextCache.has(`${vid}|${lang}`)) timedTextCache.set(`${vid}|${lang}`, cues);
+    }
+    if (!captionTrackId) return;
     if (videoId && videoId !== id()) return;
     const selected = captionTracks.find(t => t.id === captionTrackId);
     if (!selected) return;
     if (lang && selected.lang && selected.lang !== lang) return;
-    if (selected.isAuto !== (kind === 'asr')) return;
+    if (countTracksForLang(selected.lang) > 1) {
+      let selectedName = '';
+      try { selectedName = new URL(selected.baseUrl, 'https://www.youtube.com').searchParams.get('name') || ''; } catch {}
+      if (selected.isAuto !== (kind === 'asr') || selectedName !== (name || '')) return;
+    }
     captionCues = cues;
   });
   const state = () => {
@@ -116,7 +152,9 @@ function install() {
     syncVideoExtras();
     browse.currentVideoId = info.videoId;
     const mp = document.getElementById('movie_player');
-    const spatialAudioSupported = !spec?.cinema && !stereo?.unified && typeof mp?.setSphericalProperties === 'function';
+    const spatialAudioSupported = !spec?.cinema && Boolean(active) && (
+      spatialRig.supported || (!stereo?.unified && typeof mp?.setSphericalProperties === 'function')
+    );
     if (spatialAudio && !spatialAudioSupported) { spatialAudio = false; resetSpatialAudio(); }
     const currentTime = active?.currentTime || 0;
     const captionText = captionTrackId
@@ -142,14 +180,22 @@ function install() {
   const player = new Player(message => { status = message; update(); }, () => finish(), {
     state, action,
     onPose: (matrix, heading, pitch, now) => {
-      if (!spatialAudio || spec?.cinema || stereo?.unified || now - lastSpatialAt < 40) return;
+      if (!spatialAudio || spec?.cinema) return;
+      const active = activeVideo();
       const mp = document.getElementById('movie_player');
-      if (typeof mp?.setSphericalProperties !== 'function') return;
-      lastSpatialAt = now;
-      try {
-        const angles = sphericalAngles(matrix, heading, pitch);
-        mp.setSphericalProperties({ yaw: angles.yaw, pitch: angles.pitch, roll: angles.roll, enableOrientationSensor: false });
-      } catch {}
+      const useNativeSpherical = !stereo?.unified && typeof mp?.setSphericalProperties === 'function';
+      if (useNativeSpherical) {
+        if (now - lastSpatialAt >= 40) {
+          lastSpatialAt = now;
+          try {
+            const angles = sphericalAngles(matrix, heading, pitch);
+            mp.setSphericalProperties({ yaw: angles.yaw, pitch: angles.pitch, roll: angles.roll, enableOrientationSensor: false });
+          } catch {}
+        }
+      } else if (spatialRig.supported && active) {
+        if (!spatialRig.enabled || spatialRig.video !== active) spatialRig.setEnabled(true, active);
+        spatialRig.updateOrientation(matrix, heading, pitch);
+      }
     },
     error: e => { error = e.message; status = error; update(); }
   });
@@ -639,15 +685,35 @@ function install() {
       }
       const track = captionTracks.find(t => t.id === value);
       if (!track) return;
-      captionTrackId = track.id; captionCues = []; update();
+      captionTrackId = track.id;
+      const cached = lookupCachedCaptions(id(), track);
+      captionCues = cached || [];
+      update();
       try {
         mp?.loadModule?.('captions');
-        mp?.setOption?.('captions', 'track', { languageCode: track.lang, vss_id: track.id });
+        const applyMpTrack = (retrigger = false) => {
+          const mpTrack = matchPlayerCaptionTrack(mp, track);
+          if (!mpTrack) return;
+          const cur = mp?.getOption?.('captions', 'track');
+          if (retrigger && cur?.languageCode === mpTrack.languageCode && (cur?.kind || '') === (mpTrack.kind || '')) {
+            mp?.setOption?.('captions', 'track', {});
+          }
+          mp?.setOption?.('captions', 'track', mpTrack);
+        };
+        applyMpTrack(!cached);
+        if (!cached) {
+          setTimeout(() => {
+            if (gen !== captionGen || captionTrackId !== track.id || captionCues.length) return;
+            try { applyMpTrack(true); } catch {}
+          }, 700);
+        }
       } catch {}
-      fetchCaptionTrack(track).then(cues => {
-        if (gen !== captionGen || captionTrackId !== track.id) return;
-        if (cues.length) captionCues = cues;
-      }).catch(() => {});
+      if (!cached) {
+        fetchCaptionTrack(track).then(cues => {
+          if (gen !== captionGen || captionTrackId !== track.id) return;
+          if (cues.length) captionCues = cues;
+        }).catch(() => {});
+      }
       return;
     }
     if (name === 'projection') {
@@ -661,8 +727,18 @@ function install() {
       update(); return;
     }
     if (name === 'spatial-audio') {
+      const active = activeVideo();
+      if (spec?.cinema || !active) return;
       spatialAudio = !spatialAudio;
-      if (!spatialAudio) resetSpatialAudio();
+      if (spatialAudio) {
+        const mp = document.getElementById('movie_player');
+        const useNativeSpherical = !stereo?.unified && typeof mp?.setSphericalProperties === 'function';
+        if (!useNativeSpherical && spatialRig.supported) {
+          if (!spatialRig.setEnabled(true, active)) spatialAudio = false;
+        }
+      } else {
+        resetSpatialAudio();
+      }
       update(); return;
     }
     if (busy || error || !active) return;

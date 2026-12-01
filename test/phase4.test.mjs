@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractCaptionTracks, isAllowedCaptionUrl, parseJson3Captions,
-  activeCaptionText, fetchCaptionTrack
+  activeCaptionText, fetchCaptionTrack, matchPlayerCaptionTrack
 } from '../src/captions.js';
 import {
   extractChapters, extractChaptersFromDescription, chapterAt, parseTimestampSeconds
 } from '../src/chapters.js';
 import { captionAnchorMatrix, sphericalAngles, identity } from '../src/xr-math.js';
+import { SpatialAudioRig, listenerVectors } from '../src/spatial-audio.js';
 
 test('extractCaptionTracks, parseJson3Captions, activeCaptionText, and fetchCaptionTrack work end-to-end', async () => {
   const pr = {
@@ -132,4 +133,75 @@ test('captionAnchorMatrix and sphericalAngles compute upright and rotated orient
   // Recentering to heading = +90deg should zero out the relative yaw
   const recentered = sphericalAngles(left90, Math.PI / 2, 0);
   assert.ok(Math.abs(recentered.yaw) < 1e-3, `expected recentered yaw ~0, got ${recentered.yaw}`);
+});
+
+test('SpatialAudioRig routes HRTF panners when enabled, bypasses when disabled, and rotates listener vectors', () => {
+  const vecs = listenerVectors(identity(), 0, 0);
+  assert.deepEqual(vecs.forward.map(n => Math.round(n) || 0), [0, 0, -1]);
+  assert.deepEqual(vecs.up.map(n => Math.round(n) || 0), [0, 1, 0]);
+
+  const connections = [];
+  const makeNode = name => ({
+    name,
+    connect(target, outIdx) { connections.push([name, target.name || 'dest', outIdx]); },
+    disconnect() { connections.push([name, 'disconnect']); },
+    positionX: { value: 0 }, positionY: { value: 0 }, positionZ: { value: 0 },
+  });
+  let createdSources = 0;
+  class FakeAudioContext {
+    constructor() {
+      this.state = 'running';
+      this.destination = { name: 'dest' };
+      this.listener = {
+        forwardX: { value: 0 }, forwardY: { value: 0 }, forwardZ: { value: -1 },
+        upX: { value: 0 }, upY: { value: 1 }, upZ: { value: 0 },
+      };
+    }
+    resume() { return Promise.resolve(); }
+    createMediaElementSource() { createdSources++; return makeNode('source'); }
+    createChannelSplitter() { return makeNode('splitter'); }
+    createPanner() { return makeNode('panner'); }
+  }
+
+  const video = {};
+  const rig = new SpatialAudioRig(FakeAudioContext);
+  assert.equal(rig.supported, true);
+  assert.equal(rig.enabled, false);
+  assert.equal(createdSources, 0);
+
+  // Enable -> attaches once and connects source -> splitter -> panners -> dest
+  assert.equal(rig.setEnabled(true, video), true);
+  assert.equal(createdSources, 1);
+  assert.ok(connections.some(([a, b]) => a === 'source' && b === 'splitter'));
+  assert.ok(connections.some(([a, b]) => a === 'panner' && b === 'dest'));
+
+  // Orientation update rotates listener
+  const left90 = new Float32Array([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
+  rig.updateOrientation(left90, 0, 0);
+  assert.ok(Math.abs(rig.ctx.listener.forwardX.value + 1) < 1e-4);
+
+  // Disable -> bypasses directly source -> dest and resets listener
+  connections.length = 0;
+  assert.equal(rig.setEnabled(false), false);
+  assert.ok(connections.some(([a, b]) => a === 'source' && b === 'dest'));
+  assert.equal(rig.ctx.listener.forwardZ.value, -1);
+
+  // Re-enable on same video reuses WeakMap source without creating a second MediaElementSource
+  assert.equal(rig.setEnabled(true, video), true);
+  assert.equal(createdSources, 1);
+});
+
+test('matchPlayerCaptionTrack preserves kind=asr for auto-generated captions', () => {
+  const mp = {
+    getOption: () => [
+      { languageCode: 'en', kind: '', vss_id: '.en' },
+      { languageCode: 'en', kind: 'asr', vss_id: 'a.en' },
+    ]
+  };
+  const asr = matchPlayerCaptionTrack(mp, { id: 'a.en', lang: 'en', isAuto: true });
+  assert.equal(asr.kind, 'asr');
+  assert.equal(asr.vss_id, 'a.en');
+
+  const fallback = matchPlayerCaptionTrack(null, { id: 'a.ja', lang: 'ja', isAuto: true });
+  assert.deepEqual(fallback, { languageCode: 'ja', kind: 'asr', vss_id: 'a.ja' });
 });
