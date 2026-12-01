@@ -1,11 +1,20 @@
-import { identity, transform, anchorMatrix, browseAnchorMatrix, panelIntersection, thumbstickDirection, thumbstickVertical } from './xr-math.js';
-import { paintPanel, PANEL_HEIGHT, qualityPageSize } from './panel.js';
+import { identity, transform, anchorMatrix, browseAnchorMatrix, captionAnchorMatrix, panelIntersection, thumbstickDirection, thumbstickVertical } from './xr-math.js';
+import { paintPanel, paintCaptions, PANEL_HEIGHT, CAPTION_HEIGHT, qualityPageSize, captionPageSize } from './panel.js';
 import { paintBrowse, ThumbnailCache, BROWSE_WIDTH, BROWSE_HEIGHT } from './xr-browse.js';
 
 const halfHeight = PANEL_HEIGHT * .64 / 512 / 2;
 const bottomUV = 1 - PANEL_HEIGHT / 512;
 const quad = new Float32Array([-.64,-halfHeight,0,0,bottomUV, .64,-halfHeight,0,1,bottomUV, -.64,halfHeight,0,0,1,
   .64,-halfHeight,0,1,bottomUV, .64,halfHeight,0,1,1, -.64,halfHeight,0,0,1]);
+
+const CAPTION_PHYS_W = 1.44;
+const capHalfW = CAPTION_PHYS_W / 2;
+const capHalfH = CAPTION_PHYS_W * (CAPTION_HEIGHT / 1024) / 2;
+const capBottomUV = 1 - CAPTION_HEIGHT / 256;
+const captionQuad = new Float32Array([
+  -capHalfW,-capHalfH,0,0,capBottomUV, capHalfW,-capHalfH,0,1,capBottomUV, -capHalfW,capHalfH,0,0,1,
+  capHalfW,-capHalfH,0,1,capBottomUV, capHalfW,capHalfH,0,1,1, -capHalfW,capHalfH,0,0,1,
+]);
 
 const BROWSE_PHYS_W = 1.92;
 const BROWSE_PHYS_H = BROWSE_PHYS_W * (BROWSE_HEIGHT / BROWSE_WIDTH);
@@ -32,12 +41,14 @@ const outline = vertices(outlinePoints);
 export class XRControls {
   constructor(gl, getState, action) {
     this.gl = gl; this.getState = getState; this.action = action;
-    this.anchor = identity(); this.browseAnchor = identity();
+    this.anchor = identity(); this.browseAnchor = identity(); this.captionAnchor = identity();
     this.pointers = new Map(); this.presses = new Map();
     this.sticks = new Map(); this.vSticks = new Map();
     this.visible = true; this.panelHeight = PANEL_HEIGHT; this.menuPage = 0;
     this.canvas = document.createElement('canvas'); this.canvas.width = 1024; this.canvas.height = 512;
     this.ctx = this.canvas.getContext('2d'); this.menu = false; this.buttons = []; this.shaders = [];
+    this.captionCanvas = document.createElement('canvas'); this.captionCanvas.width = 1024; this.captionCanvas.height = 256;
+    this.captionCtx = this.captionCanvas.getContext('2d'); this.captionSignature = null; this.hasCaptions = false;
     this.browseCanvas = document.createElement('canvas'); this.browseCanvas.width = 2048; this.browseCanvas.height = 1024;
     this.browseCtx = this.browseCanvas.getContext('2d'); this.browseButtons = []; this.browseRevision = 0;
     this.thumbnails = new ThumbnailCache(() => { this.browseRevision++; });
@@ -70,10 +81,12 @@ export class XRControls {
     };
     this.texture = makeTex();
     this.browseTexture = makeTex();
+    this.captionTexture = makeTex();
   }
   recenter(pose) {
     this.anchor = anchorMatrix(pose);
     this.browseAnchor = browseAnchorMatrix(pose);
+    this.captionAnchor = captionAnchorMatrix(pose);
   }
   setVisible(visible) {
     this.visible = visible; this.menu = false; this.menuPage = 0; this.presses.clear(); this.signature = null;
@@ -117,12 +130,16 @@ export class XRControls {
       } else if (!hit.disabled && hit.id !== 'background') {
         if (hit.id === 'hide-ui') this.setVisible(false);
         else if (hit.id === 'quality') { this.menu = this.menu === 'quality' ? false : 'quality'; this.menuPage = 0; }
+        else if (hit.id === 'captions') { this.menu = this.menu === 'captions' ? false : 'captions'; this.menuPage = 0; }
+        else if (hit.id === 'projection') { this.menu = this.menu === 'projection' ? false : 'projection'; }
         else if (hit.id === 'speed') { this.menu = this.menu === 'speed' ? false : 'speed'; }
         else if (hit.id === 'audio') { this.menu = this.menu === 'audio' ? false : 'audio'; }
         else if (hit.id === 'menu-back' || hit.id === 'quality-back') this.menu = false;
-        else if (hit.id === 'quality-next') this.menuPage++;
-        else if (hit.id === 'quality-previous') this.menuPage = Math.max(0, this.menuPage - 1);
+        else if (hit.id === 'quality-next' || hit.id === 'captions-next') this.menuPage++;
+        else if (hit.id === 'quality-previous' || hit.id === 'captions-previous') this.menuPage = Math.max(0, this.menuPage - 1);
         else if (hit.id.startsWith('quality:')) this.action('quality', Number(hit.id.split(':')[1]));
+        else if (hit.id.startsWith('caption:')) { this.action('caption', hit.id.slice(8)); this.menu = false; }
+        else if (hit.id.startsWith('projection:')) { this.action('projection', hit.id.slice(11)); this.menu = false; }
         else if (hit.id.startsWith('speed:')) { this.action('speed', Number(hit.id.split(':')[1])); this.menu = false; }
         else if (hit.id === 'vol-down') this.action('volume', -0.1);
         else if (hit.id === 'vol-up') this.action('volume', 0.1);
@@ -171,10 +188,22 @@ export class XRControls {
         }
       }
     }
+    if (!browseOpen) this.paintCaptions(state.captionText || '');
     if (this.visible) {
       if (browseOpen) this.paintBrowseBoard(now, state.browse);
       else this.paint(now);
     }
+  }
+  paintCaptions(text) {
+    if (!this.captionCtx || text === this.captionSignature) return;
+    this.captionSignature = text;
+    this.hasCaptions = paintCaptions(this.captionCtx, text);
+    if (!this.hasCaptions) return;
+    const gl = this.gl; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.captionTexture);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.captionCanvas);
+    gl.generateMipmap(gl.TEXTURE_2D);
   }
   paint(now) {
     const state = this.getState();
@@ -182,13 +211,21 @@ export class XRControls {
     const pressed = [...this.presses.values()].filter(p => p.down).map(p => p.hit?.id);
     const dragRatio = [...this.presses.values()].find(p => p.down && p.hit?.id === 'seek')?.hit.ratio;
     const hoverRatio = [...this.pointers.values()].find(p => p.hit?.id === 'seek')?.hit.ratio;
-    const count = state.qualities?.length || 0, size = qualityPageSize(count);
-    this.menuPage = Math.min(this.menuPage, Math.max(0, Math.ceil(count / size) - 1));
+    const activeMenu = this.menu === true ? 'quality' : this.menu;
+    if (activeMenu === 'captions') {
+      const count = state.captionTracks?.length || 0, size = captionPageSize(count);
+      this.menuPage = Math.min(this.menuPage, Math.max(0, Math.ceil(count / size) - 1));
+    } else {
+      const count = state.qualities?.length || 0, size = qualityPageSize(count);
+      this.menuPage = Math.min(this.menuPage, Math.max(0, Math.ceil(count / size) - 1));
+    }
     const step = ratio => ratio == null ? null : Math.round(ratio * 384);
     const spin = state.busy ? Math.floor(now / 66) : 0;
     const signature = JSON.stringify([state.title,state.author,state.channelId,state.status,state.busy,state.error,state.paused,state.quality,state.requestedQuality,state.qualities,
-      state.layout,state.muted,Math.round((state.volume ?? 1)*100),state.playbackRate,state.cinema,Math.round((state.cinemaScale ?? 1)*100),
-      state.isLive,state.seekable,Math.floor(state.seekStart || 0),Math.floor(state.seekEnd || 0),
+      state.layout,state.projectionMode,state.captionTrackId,state.captionTracks?.length,state.chapters?.length,
+      state.spatialAudio,state.spatialAudioSupported,
+      state.muted,Math.round((state.volume ?? 1)*100),state.playbackRate,state.cinema,Math.round((state.cinemaScale ?? 1)*100),
+      state.isLive,state.seekable,state.atLiveHead,Math.floor(state.seekStart || 0),Math.floor(state.seekEnd || 0),
       Math.floor(state.time || 0),Math.floor(state.duration || 0),this.menu,this.menuPage,hovered,pressed,step(dragRatio),step(hoverRatio),spin]);
     if (signature === this.signature && now - this.paintedAt < 250) return;
     this.signature = signature; this.paintedAt = now;
@@ -229,9 +266,15 @@ export class XRControls {
       gl.drawArrays(mode, 0, data.length / 5);
     };
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, browseOpen ? this.browseTexture : this.texture);
     gl.uniform1i(u.picture, 0);
+    if (this.hasCaptions && !browseOpen) {
+      gl.bindTexture(gl.TEXTURE_2D, this.captionTexture);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      draw(captionQuad, this.captionAnchor, gl.TRIANGLES, [1,1,1,1], true);
+      gl.disable(gl.BLEND);
+    }
     if (this.visible) {
+      gl.bindTexture(gl.TEXTURE_2D, browseOpen ? this.browseTexture : this.texture);
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
       draw(browseOpen ? browseQuad : quad, browseOpen ? this.browseAnchor : this.anchor, gl.TRIANGLES, [1,1,1,1], true);
       gl.disable(gl.BLEND);
@@ -261,7 +304,7 @@ export class XRControls {
     }
   }
   dispose() {
-    const gl = this.gl; gl.deleteBuffer(this.buffer); gl.deleteTexture(this.texture); gl.deleteTexture(this.browseTexture); gl.deleteProgram(this.program);
+    const gl = this.gl; gl.deleteBuffer(this.buffer); gl.deleteTexture(this.texture); gl.deleteTexture(this.browseTexture); gl.deleteTexture(this.captionTexture); gl.deleteProgram(this.program);
     for (const shader of this.shaders) gl.deleteShader(shader);
     this.thumbnails.clear();
     this.pointers.clear(); this.presses.clear(); this.sticks.clear(); this.vSticks.clear();

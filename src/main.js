@@ -8,9 +8,11 @@ import {
 } from './browse.js';
 import { BROWSE_PAGE_SIZE } from './xr-browse.js';
 import { parsePlayerQualities, parseCurrentPlayerQuality, computeTimelineState } from './player-state.js';
+import { extractCaptionTracks, fetchCaptionTrack, activeCaptionText, observeTimedText, readDomCaptionText } from './captions.js';
+import { extractChapters } from './chapters.js';
 import { version } from '../extension/manifest.json';
 import { colors, fontStack } from './theme.js';
-import { seekTarget } from './xr-math.js';
+import { seekTarget, sphericalAngles } from './xr-math.js';
 
 const STORAGE_KEY = 'youtube-webxr:last-resolution';
 const CINEMA_SCALE_KEY = 'youtube-webxr:cinema-scale';
@@ -25,6 +27,9 @@ function install() {
   let qualities = [], quality = 0, targetQuality = 1080, requestedQuality = 1080, xrSupported = false;
   let playerQualityMap = new Map();
   let cinemaScale = 1, loadedVideoId = '', savedAutonav = null;
+  let captionTracks = [], captionTrackId = '', captionCues = [], captionGen = 0;
+  let chapters = [], extrasVideoId = '';
+  let spatialAudio = false, lastSpatialAt = 0;
   let intendedPlaying = false, restorePlaying = false, started = false, navigating = false, detailsOpen = false;
   let removeVideoListeners = () => {};
   const resolver = new StereoResolver();
@@ -63,25 +68,89 @@ function install() {
     playerQualityMap = parsed.byHeight;
     if (parsed.heights.length) qualities = parsed.heights;
   };
+  const syncVideoExtras = () => {
+    const currentId = id();
+    if (!currentId) return;
+    const mp = document.getElementById('movie_player');
+    const pr = mp?.getPlayerResponse?.() || window.ytInitialPlayerResponse;
+    if (!pr?.videoDetails) return;
+    if (pr.videoDetails.videoId && pr.videoDetails.videoId !== currentId) return;
+    const appData = document.querySelector('ytd-app')?.data?.response
+      || document.querySelector('ytd-watch-flexy')?.__data?.data
+      || window.ytInitialData;
+    const dur = Number(pr.videoDetails.lengthSeconds) || activeVideo()?.duration || 0;
+    if (extrasVideoId !== currentId) {
+      extrasVideoId = currentId;
+      captionTrackId = ''; captionCues = []; ++captionGen;
+      captionTracks = extractCaptionTracks(pr);
+      chapters = extractChapters(appData, pr.videoDetails.shortDescription || '', dur);
+    } else {
+      if (!captionTracks.length) {
+        const tracks = extractCaptionTracks(pr);
+        if (tracks.length) captionTracks = tracks;
+      }
+      if (!chapters.length) {
+        const nextChapters = extractChapters(appData, pr.videoDetails.shortDescription || '', dur);
+        if (nextChapters.length) chapters = nextChapters;
+      }
+    }
+  };
+  const resetSpatialAudio = () => {
+    try {
+      document.getElementById('movie_player')?.setSphericalProperties?.({ yaw: 0, pitch: 0, roll: 0 });
+    } catch {}
+  };
+  observeTimedText(({ videoId, lang, kind, cues }) => {
+    if (!captionTrackId || !cues?.length) return;
+    if (videoId && videoId !== id()) return;
+    const selected = captionTracks.find(t => t.id === captionTrackId);
+    if (!selected) return;
+    if (lang && selected.lang && selected.lang !== lang) return;
+    if (selected.isAuto !== (kind === 'asr')) return;
+    captionCues = cues;
+  });
   const state = () => {
     const active = activeVideo();
     const info = getCurrentVideoInfo();
     const tl = timeline(active);
+    syncVideoExtras();
     browse.currentVideoId = info.videoId;
+    const mp = document.getElementById('movie_player');
+    const spatialAudioSupported = !spec?.cinema && !stereo?.unified && typeof mp?.setSphericalProperties === 'function';
+    if (spatialAudio && !spatialAudioSupported) { spatialAudio = false; resetSpatialAudio(); }
+    const currentTime = active?.currentTime || 0;
+    const captionText = captionTrackId
+      ? (activeCaptionText(captionCues, currentTime) || (!stereo ? readDomCaptionText() : ''))
+      : '';
     return {
       title: info.title || 'YouTube WebXR',
       author: info.author || '',
       channelId: info.channelId || '',
-      time: active?.currentTime || 0, duration: active?.duration || 0, paused: busy ? !intendedPlaying : active?.paused ?? true,
+      time: currentTime, duration: active?.duration || 0, paused: busy ? !intendedPlaying : active?.paused ?? true,
       isLive: tl.isLive, seekable: tl.seekable, seekStart: tl.seekStart, seekEnd: tl.seekEnd, atLiveHead: tl.atLiveHead,
       volume: active?.volume ?? 1, muted: !!active?.muted, playbackRate: active?.playbackRate || 1,
       cinema: !!spec?.cinema, cinemaScale,
+      projectionMode: mode,
+      captionTracks, captionTrackId,
+      captionText,
+      chapters,
+      spatialAudio, spatialAudioSupported,
       quality, qualities, requestedQuality, busy, error, status, layout: spec?.layout || 'VR',
       browse
     };
   };
   const player = new Player(message => { status = message; update(); }, () => finish(), {
     state, action,
+    onPose: (matrix, heading, pitch, now) => {
+      if (!spatialAudio || spec?.cinema || stereo?.unified || now - lastSpatialAt < 40) return;
+      const mp = document.getElementById('movie_player');
+      if (typeof mp?.setSphericalProperties !== 'function') return;
+      lastSpatialAt = now;
+      try {
+        const angles = sphericalAngles(matrix, heading, pitch);
+        mp.setSphericalProperties({ yaw: angles.yaw, pitch: angles.pitch, roll: angles.roll, enableOrientationSensor: false });
+      } catch {}
+    },
     error: e => { error = e.message; status = error; update(); }
   });
   const lookup = observeMedia(() => queueMicrotask(refresh));
@@ -122,6 +191,9 @@ function install() {
     resolver.clear();
     stereo?.dispose(); stereo = null; spec = null;
     player.setSource(null);
+    captionTracks = []; captionTrackId = ''; captionCues = []; ++captionGen;
+    chapters = []; extrasVideoId = '';
+    if (spatialAudio) { spatialAudio = false; resetSpatialAudio(); }
     busy = false; quality = 0; qualities = []; error = ''; status = message;
     update();
   }
@@ -136,6 +208,8 @@ function install() {
     loadController?.abort(); loadController = null;
     resolver.clear();
     stereo?.dispose(); stereo = null; spec = null;
+    captionTrackId = ''; captionCues = []; ++captionGen; extrasVideoId = '';
+    if (spatialAudio) { spatialAudio = false; resetSpatialAudio(); }
     busy = false; started = false; quality = 0; loadedVideoId = ''; error = ''; status = '';
     suppressAutonav(false);
     if (shouldRestore && resume && !navigating && video?.isConnected) {
@@ -553,6 +627,42 @@ function install() {
       try { localStorage.setItem(CINEMA_SCALE_KEY, String(cinemaScale)); } catch {}
       spec = { ...spec, meshes: [cinemaScreen(spec.aspect, cinemaScale)] };
       player.setSource(stereo?.video || video, spec);
+      update(); return;
+    }
+    if (name === 'caption') {
+      const gen = ++captionGen;
+      const mp = document.getElementById('movie_player');
+      if (!value || value === 'off') {
+        captionTrackId = ''; captionCues = [];
+        try { mp?.setOption?.('captions', 'track', {}); } catch {}
+        update(); return;
+      }
+      const track = captionTracks.find(t => t.id === value);
+      if (!track) return;
+      captionTrackId = track.id; captionCues = []; update();
+      try {
+        mp?.loadModule?.('captions');
+        mp?.setOption?.('captions', 'track', { languageCode: track.lang, vss_id: track.id });
+      } catch {}
+      fetchCaptionTrack(track).then(cues => {
+        if (gen !== captionGen || captionTrackId !== track.id) return;
+        if (cues.length) captionCues = cues;
+      }).catch(() => {});
+      return;
+    }
+    if (name === 'projection') {
+      if (!value || value === mode || busy) return;
+      mode = value;
+      if (ui?.mode) ui.mode.value = mode;
+      if (player.mode) {
+        intendedPlaying = !activeVideo()?.paused;
+        prepare(targetQuality, player.mode === 'preview');
+      }
+      update(); return;
+    }
+    if (name === 'spatial-audio') {
+      spatialAudio = !spatialAudio;
+      if (!spatialAudio) resetSpatialAudio();
       update(); return;
     }
     if (busy || error || !active) return;

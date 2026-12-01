@@ -66,6 +66,50 @@ export function browseAnchorMatrix(pose) {
   return m;
 }
 
+// Build a 3D Captions anchor 1.75 m along the viewer's gaze and 0.34 m below eye center (above the control panel).
+export function captionAnchorMatrix(pose) {
+  const { yaw, pitch } = gazeAngles(pose);
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const tilt = 10 * Math.PI / 180;
+  const a = pitch - tilt, ca = Math.cos(a), sa = Math.sin(a);
+  const m = identity();
+  m[0] = cy;      m[1] = 0;   m[2] = -sy;
+  m[4] = sy * sa; m[5] = ca;  m[6] = cy * sa;
+  m[8] = sy * ca; m[9] = -sa; m[10] = cy * ca;
+  const localY = -0.34, localZ = -1.75;
+  const ryY = localY * cp - localZ * sp;
+  const ryZ = localY * sp + localZ * cp;
+  m[12] = pose[12] + ryZ * sy;
+  m[13] = pose[13] + ryY;
+  m[14] = pose[14] + ryZ * cy;
+  return m;
+}
+
+// Compute head orientation in degrees (yaw, pitch, roll) relative to the recentered video sphere
+// for YouTube's movie_player.setSphericalProperties().
+export function sphericalAngles(pose, heading = 0, pitchOffset = 0) {
+  const ch = Math.cos(-heading), sh = Math.sin(-heading);
+  const cp = Math.cos(-pitchOffset), sp = Math.sin(-pitchOffset);
+  const rotate = (x, y, z) => {
+    // Ry(-heading)
+    const x1 = x * ch + z * sh;
+    const z1 = -x * sh + z * ch;
+    // Rx(-pitchOffset)
+    const y2 = y * cp - z1 * sp;
+    const z2 = y * sp + z1 * cp;
+    return [x1, y2, z2];
+  };
+  const fwd = rotate(-pose[8], -pose[9], -pose[10]);
+  const up = rotate(pose[4], pose[5], pose[6]);
+  const right = rotate(pose[0], pose[1], pose[2]);
+  const rad2deg = 180 / Math.PI;
+  const yaw = Math.atan2(-fwd[0], -fwd[2]) * rad2deg;
+  const pitch = Math.asin(Math.max(-1, Math.min(1, fwd[1]))) * rad2deg;
+  const roll = Math.atan2(-right[1], up[1]) * rad2deg;
+  return { yaw, pitch, roll };
+}
+
 // Transform a target ray into a rigid panel's local coordinates.
 export function panelIntersection(ray, panel, width = 1.28, height = 0.39, texWidth = 1024, texHeight = 312) {
   const delta = [ray[12] - panel[12], ray[13] - panel[13], ray[14] - panel[14]];

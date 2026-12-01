@@ -380,6 +380,7 @@ export class Player {
               renderer.origin = [m[12], m[13], m[14]];
               this.controls.recenter(m); this.recenterPending = false;
             }
+            this.options.onPose?.(pose.transform.matrix, renderer.heading, renderer.pitch, time);
             this.controls.update(xrFrame, space, session.inputSources, time);
             const ready = this.video && renderer.upload(this.video);
             for (const view of pose.views) {

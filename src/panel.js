@@ -1,8 +1,20 @@
 import { colors as C, fontStack } from './theme.js';
+import { chapterAt } from './chapters.js';
 
 export const PANEL_HEIGHT = 312;
+export const CAPTION_HEIGHT = 192;
 export const qualityPageSize = count => count > 6 ? 4 : 6;
+export const captionPageSize = count => count > 5 ? 3 : 5;
 export const SPEED_OPTIONS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+export const PROJECTION_OPTIONS = [
+  ['auto', 'Auto'],
+  ['cinema', '2D'],
+  ['cinema-sbs', '3D SBS'],
+  ['cinema-tb', '3D TB'],
+  ['sbs', '180 SBS'],
+  ['tb', '180 TB'],
+  ['mono', '180 Mono'],
+];
 const font = (weight, size) => `${weight} ${size}px ${fontStack}`;
 const timeLabel = time => {
   const neg = time < 0;
@@ -126,13 +138,27 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
   }
   rounded(c,128,146,768,8,4); c.fillStyle=C.track; c.fill();
   if (fraction > 0) { rounded(c,128,146,Math.max(8,768*fraction),8,4); c.fillStyle=(!canSeek && !isLive) || transportBlocked ? C.dim : C.accent; c.fill(); }
+  const chapters = !isLive && Array.isArray(s.chapters) && s.chapters.length > 1 ? s.chapters : null;
+  if (chapters && span > 0) {
+    c.fillStyle = C.surface;
+    for (const ch of chapters) {
+      if (ch.start <= seekStart || ch.start >= seekEnd) continue;
+      const cx = 128 + 768 * ((ch.start - seekStart) / span);
+      c.fillRect(cx - 1.5, 145, 3, 10);
+    }
+  }
   const seekHover = canSeek && (hovered.includes('seek') || dragRatio != null);
   c.beginPath(); c.arc(playhead,150,seekHover?14:10,0,Math.PI*2); c.fillStyle=(!canSeek && !isLive) || transportBlocked ? C.dim : C.text; c.fill();
   if (seekHover) {
     const ratio = dragRatio ?? hoverRatio ?? fraction;
     const hoverTime = seekStart + ratio * span;
-    const tip = isLive ? ((seekEnd - hoverTime) < 12 ? 'LIVE' : timeLabel(-(seekEnd - hoverTime))) : timeLabel(hoverTime);
-    c.font=font(600,22); c.fillStyle=C.text; c.textAlign='center'; c.fillText(tip,128+768*ratio,128);
+    const baseTip = isLive ? ((seekEnd - hoverTime) < 12 ? 'LIVE' : timeLabel(-(seekEnd - hoverTime))) : timeLabel(hoverTime);
+    const ch = chapters ? chapterAt(chapters, hoverTime) : null;
+    c.font=font(600,22); c.fillStyle=C.text; c.textAlign='center';
+    const tip = ch ? fit(`${baseTip} · ${ch.title}`, 460) : baseTip;
+    const tipHalf = c.measureText(tip).width / 2;
+    const tipX = Math.max(128 + tipHalf, Math.min(896 - tipHalf, 128 + 768 * ratio));
+    c.fillText(tip, tipX, 128);
   }
   const quality = s.busy || s.error ? s.requestedQuality : s.quality;
   if (activeMenu === 'quality') {
@@ -145,6 +171,32 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
         {selected:height===s.quality&&!s.busy,pending:s.busy&&!s.quality&&height===s.requestedQuality});
     }
     if (paged) button('quality-next','Next ›',856,204,120,72,{disabled:(menuPage+1)*size>=qualities.length});
+  } else if (activeMenu === 'captions') {
+    const tracks = s.captionTracks || [], paged = tracks.length > 5, size = captionPageSize(tracks.length);
+    button('menu-back','‹ Back',48,204,112,72);
+    button('caption:off', 'Off', 176, 204, 88, 72, { selected: !s.captionTrackId });
+    if (paged) button('captions-previous', '‹', 276, 204, 64, 72, { disabled: menuPage === 0 });
+    const start = paged ? 352 : 276;
+    const availW = paged ? (844 - start) : (976 - start);
+    const slice = tracks.slice(menuPage * size, (menuPage + 1) * size);
+    const gap = 10;
+    const width = (availW - Math.max(0, slice.length - 1) * gap) / Math.max(1, slice.length);
+    for (const [i, track] of slice.entries()) {
+      c.font = font(600, 22);
+      const label = fit(track.label || track.lang || 'CC', width - 20);
+      button(`caption:${track.id}`, label, start + i * (width + gap), 204, width, 72,
+        { selected: track.id === s.captionTrackId });
+    }
+    if (paged) button('captions-next', 'Next ›', 856, 204, 120, 72, { disabled: (menuPage + 1) * size >= tracks.length });
+  } else if (activeMenu === 'projection') {
+    button('menu-back','‹ Back',48,204,112,72);
+    const gap = 10;
+    const width = (792 - (PROJECTION_OPTIONS.length - 1) * gap) / PROJECTION_OPTIONS.length;
+    const currentMode = s.projectionMode || 'auto';
+    for (const [i, [val, label]] of PROJECTION_OPTIONS.entries()) {
+      button(`projection:${val}`, label, 184 + i * (width + gap), 204, width, 72,
+        { selected: currentMode === val, disabled: s.busy });
+    }
   } else if (activeMenu === 'speed') {
     button('menu-back','‹ Back',48,204,112,72);
     const width = (792 - (SPEED_OPTIONS.length - 1) * 12) / SPEED_OPTIONS.length;
@@ -166,16 +218,64 @@ export function paintPanel(c, s, { hovered = [], pressed = [], dragRatio, hoverR
       c.font = font(600, 22); c.fillStyle = C.sub; c.textAlign = 'center'; c.textBaseline = 'middle';
       c.fillText(`Screen ${pct}%`, 800, 240); c.textBaseline = 'alphabetic';
       button('zoom-in', '+', 896, 204, 80, 72);
+    } else {
+      button('spatial-audio', s.spatialAudio ? 'Spatial: On' : 'Spatial: Off', 640, 204, 336, 72,
+        { selected: !!s.spatialAudio, disabled: !s.spatialAudioSupported });
     }
   } else {
-    button('recenter','Recenter',48,204,200,72,{glyph:'recenter'});
-    button('audio','',268,202,76,76,{glyph:s.muted?'muted':'volume'});
-    button('back','',366,202,76,76,{glyph:'back',disabled:!canSeek});
-    if (s.error) button('retry','Retry',452,204,120,72,{fill:C.warn,color:C.surface});
-    else button('toggle','',466,194,92,92,{glyph:s.busy?'spin':s.paused?'play':'pause',primary:true,disabled:transportBlocked});
-    button('forward','',582,202,76,76,{glyph:'forward',disabled:!canSeek});
-    button('quality',`${quality ? quality + 'p' : '…'} ▾`,700,204,150,72,{disabled:!s.qualities?.length});
-    button('exit','Exit',866,204,110,72);
+    button('recenter','Recenter',48,204,170,72,{glyph:'recenter'});
+    button('audio','',230,202,72,76,{glyph:s.muted?'muted':'volume'});
+    button('captions','CC',312,204,72,72,{selected:!!s.captionTrackId,disabled:!s.captionTracks?.length});
+    button('back','',396,202,72,76,{glyph:'back',disabled:!canSeek});
+    if (s.error) button('retry','Retry',468,204,108,72,{fill:C.warn,color:C.surface});
+    else button('toggle','',478,194,88,92,{glyph:s.busy?'spin':s.paused?'play':'pause',primary:true,disabled:transportBlocked});
+    button('forward','',576,202,72,76,{glyph:'forward',disabled:!canSeek});
+    button('projection','View',658,204,82,72,{selected:!!s.projectionMode && s.projectionMode !== 'auto',disabled:s.busy});
+    button('quality',`${quality ? quality + 'p' : '…'} ▾`,750,204,124,72,{disabled:!s.qualities?.length});
+    button('exit','Exit',884,204,92,72);
   }
   return buttons;
+}
+
+export function paintCaptions(c, text) {
+  c.clearRect(0, 0, 1024, 256);
+  const clean = String(text || '').trim();
+  if (!clean) return false;
+  c.font = font(600, 34);
+  const maxWidth = 920;
+  const lines = [];
+  for (const rawLine of clean.split('\n')) {
+    const words = rawLine.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    let current = '';
+    for (const word of words) {
+      const candidate = current ? `${current} ${word}` : word;
+      if (c.measureText(candidate).width <= maxWidth || !current) current = candidate;
+      else { lines.push(current); current = word; }
+    }
+    if (current) lines.push(current);
+  }
+  const visible = lines.slice(-3);
+  if (!visible.length) return false;
+  const lineH = 44;
+  const padX = 28, padY = 18;
+  const widest = Math.min(maxWidth, Math.max(...visible.map(l => c.measureText(l).width)));
+  const boxW = Math.min(980, widest + padX * 2);
+  const boxH = visible.length * lineH + padY * 2;
+  const boxX = (1024 - boxW) / 2;
+  const boxY = Math.max(4, CAPTION_HEIGHT - boxH - 8);
+  rounded(c, boxX, boxY, boxW, boxH, 20);
+  c.fillStyle = 'rgba(15, 15, 15, 0.80)';
+  c.fill();
+  c.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  c.lineWidth = 2;
+  c.stroke();
+  c.fillStyle = '#ffffff';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  for (const [i, line] of visible.entries()) {
+    c.fillText(line, 512, boxY + padY + lineH * (i + 0.5), maxWidth);
+  }
+  c.textBaseline = 'alphabetic';
+  return true;
 }
