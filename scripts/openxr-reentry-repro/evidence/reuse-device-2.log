@@ -1,0 +1,33 @@
+mode=reuse-device sessions=2 framesPerSession=4
+fdm_injection: XR layer loaded
+runtime=SteamVR/OpenXR version=2.19.5 xr=0xc20e6fcd88a0
+vkInstance=0xc20e6fd08f10 vkDevice=0xc20e6fd879f0 queueFamily=0
+cycle=1 session=0xc20e700bab40 created
+cycle=1 state=1
+cycle=1 state=2
+cycle=1 frame=1 xrBeginFrame
+cycle=1 state=3
+cycle=1 state=4
+cycle=1 frame=2 xrBeginFrame
+cycle=1 frame=3 xrBeginFrame
+cycle=1 frame=4 xrBeginFrame
+cycle=1 state=3
+cycle=1 state=6
+cycle=1 state=1
+cycle=1 state=8
+cycle=1 session destroyed frames=4
+cycle=2 session=0xc20e703f17e0 created
+cycle=2 state=1
+cycle=2 state=2
+cycle=2 frame=1 xrBeginFrame
+cycle=2 state=3
+cycle=2 state=4
+cycle=2 frame=2 xrBeginFrame
+cycle=2 frame=3 xrBeginFrame
+cycle=2 frame=4 xrBeginFrame
+cycle=2 state=3
+cycle=2 state=6
+cycle=2 state=1
+cycle=2 state=8
+cycle=2 session destroyed frames=4
+PASS: both session cycles completed

@@ -1,0 +1,123 @@
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/usr/lib/libthread_db.so.1".
+mode=switch-device sessions=2 framesPerSession=4
+Thu Dec 03 2026 10:41:03.758205 [Info] - //==============================================================================================
+Thu Dec 03 2026 10:41:03.758307 [Info] - ================================================================================================
+Thu Dec 03 2026 10:41:03.758321 [Info] - ================================================================================================
+Thu Dec 03 2026 10:41:03.758342 [Info] - openxr-reentry 2.19.5 startup with PID=17609, config=/home/steamos/.config/openvr/config, runtime=/opt/steamvr, arch=linuxarm64
+Thu Dec 03 2026 10:41:03.759385 [Info] - [Settings] Load Json Settings from /home/steamos/.config/openvr/config/steamvr.vrsettings
+Thu Dec 03 2026 10:41:03.760520 [Info] - [Settings] Load Json Settings from /home/steamos/.config/openvr/config/steamvr.vrsettings
+fdm_injection: XR layer loaded
+Thu Dec 03 2026 10:41:03.764106 [Info] - Failed to find interface 'IVRPathsInternal_XXX'
+Thu Dec 03 2026 10:41:03.764160 [Info] - Failed to find interface 'IVRServerInternal_XXX'
+Thu Dec 03 2026 10:41:03.764181 [Info] - Failed to find interface 'IVRDriverInputInternal_XXX'
+Thu Dec 03 2026 10:41:03.764200 [Info] - Failed to find interface 'IVRSystemLayerInternal_XXX'
+Thu Dec 03 2026 10:41:03.764226 [Info] - Failed to find interface 'IVRChaperoneServerDriver_XXX'
+Thu Dec 03 2026 10:41:03.764278 [Info] - vrclient type=VRApplication_OpenXRInstance
+Thu Dec 03 2026 10:41:03.764292 [Info] - Skipping HMD presence checks.
+Thu Dec 03 2026 10:41:03.765174 [Info] - [Settings] Load Json Settings from /home/steamos/.config/openvr/config/steamvr.vrsettings
+Thu Dec 03 2026 10:41:03.765483 [Info] - CIPCPipe::ConnectPipe(SteamVR_Namespace) attempting connect to /steamvr/SteamVR_Namespace
+Thu Dec 03 2026 10:41:03.765661 [Info] - CSharedResourceNamespaceClient::Init(): received namespace data 2286
+Thu Dec 03 2026 10:41:03.765696 [Info] - CIPCPipe::ConnectPipe(VR_ServerPipe_2286) attempting connect to /steamvr/VR_ServerPipe_2286
+Thu Dec 03 2026 10:41:03.767781 [Info] - Received success response from vrserver connect
+Thu Dec 03 2026 10:41:03.777388 [Info] - Not looking for a good app key because Steam didn't start this app
+Thu Dec 03 2026 10:41:03.777445 [Info] - App key after connect message:system.generated.openxr.openxr reentry repro.openxr-reentry
+Thu Dec 03 2026 10:41:03.783787 [Info] - [SteamVR] XrViewConfigurationView recommendedImageRect: 1728 1728
+Thu Dec 03 2026 10:41:03.783813 [Info] - [SteamVR] XrViewConfigurationView maxImageRect: 8192 8192
+Thu Dec 03 2026 10:41:03.784083 [Info] - xrCreateInstance: Application is requesting the following extensions:
+Thu Dec 03 2026 10:41:03.784101 [Info] - 	XR_KHR_vulkan_enable2
+Thu Dec 03 2026 10:41:03.784426 [Info] - [SteamVR] Meta plugin compatibility conditions: 0 0 0 0
+runtime=SteamVR/OpenXR version=2.19.5 xr=0xaaaaaab008a0
+[New Thread 0xfffff437f180 (LWP 17612)]
+[New Thread 0xfffff396c180 (LWP 17614)]
+Thu Dec 03 2026 10:41:03.802462 [Warning] - Optional vulkan device extension is unavailable: VK_EXT_debug_utils
+vkInstance=0xaaaaaab30c70 vkDevice=0xaaaaaabaf850 queueFamily=0
+Thu Dec 03 2026 10:41:03.807377 [Info] - Initializing CVulkanVRRenderer
+Thu Dec 03 2026 10:41:03.807460 [Info] - Debug utils: disabled, missing entrypoints
+Thu Dec 03 2026 10:41:03.814249 [Info] - Initialized Vulkan transfer ring buffer, mapped at offset 0x0xffffe8000000.
+Thu Dec 03 2026 10:41:03.814498 [Info] - Supports dmabuf formats + modifiers? - Yes!
+Thu Dec 03 2026 10:41:03.814538 [Info] - Changing app type from VRApplication_OpenXRInstance to VRApplication_OpenXRScene
+Thu Dec 03 2026 10:41:03.815007 [Info] - Successfully changed app type
+Thu Dec 03 2026 10:41:03.815203 [Info] - CIPCPipe::ConnectPipe(VR_CompositorPipe_2286) attempting connect to /steamvr/VR_CompositorPipe_2286
+Thu Dec 03 2026 10:41:03.815585 [Info] - Received success response from vrcompositor connect
+Thu Dec 03 2026 10:41:03.815598 [Info] - Initializing the limited version of CVRCompositorClient
+Thu Dec 03 2026 10:41:03.818570 [Info] - VR Dashboard executable already running.
+Thu Dec 03 2026 10:41:03.819541 [Info] - Skipping VRMonitor startup because of settings.
+Thu Dec 03 2026 10:41:03.819563 [Info] - Transitioning XrSession from XR_SESSION_STATE_IDLE to XR_SESSION_STATE_IDLE
+Thu Dec 03 2026 10:41:03.819575 [Info] - Transitioning XrSession from XR_SESSION_STATE_IDLE to XR_SESSION_STATE_READY
+Thu Dec 03 2026 10:41:03.819651 [Info] - xrCreateSession: Creating session for system.generated.openxr.openxr reentry repro.openxr-reentry
+cycle=1 session=0xaaaaaaee24c0 created
+cycle=1 state=1
+cycle=1 state=2
+Thu Dec 03 2026 10:41:03.819765 [Info] - Capturing Scene Focus
+cycle=1 frame=1 xrBeginFrame
+Thu Dec 03 2026 10:41:03.821408 [Info] - fdm_injection layer found: depth entry points available, array textures off
+[New Thread 0xfffff3074180 (LWP 17621)]
+Thu Dec 03 2026 10:41:03.822834 [Info] - Enable advanced image processing of scene textures.
+Thu Dec 03 2026 10:41:03.822927 [Info] - Initializing CVulkanVRRenderer
+Thu Dec 03 2026 10:41:03.822983 [Info] - Debug utils: disabled, missing entrypoints
+Thu Dec 03 2026 10:41:03.829539 [Info] - Initialized Vulkan transfer ring buffer, mapped at offset 0x0xffffdc000000.
+Thu Dec 03 2026 10:41:03.829734 [Info] - Supports dmabuf formats + modifiers? - Yes!
+Thu Dec 03 2026 10:41:03.832666 [Info] - Setting max texture dimensions to 3458x3458 before requiring downsampling
+Thu Dec 03 2026 10:41:03.834800 [Info] - Created remote Vulkan image 0x41500000954, dimensions 16 x 16, format 43, memory size 8192 and memory type 0.
+Thu Dec 03 2026 10:41:03.835899 [Info] - Created remote Vulkan image 0x41700000954, dimensions 16 x 16, format 43, memory size 8192 and memory type 0.
+Thu Dec 03 2026 10:41:03.837300 [Info] - Created remote Vulkan image 0x41900000954, dimensions 16 x 16, format 43, memory size 8192 and memory type 0.
+Thu Dec 03 2026 10:41:03.838546 [Info] - Created remote Vulkan image 0x41b00000954, dimensions 16 x 16, format 43, memory size 8192 and memory type 0.
+Thu Dec 03 2026 10:41:03.844175 [Info] - Created remote Vulkan image 0x41d00000954, dimensions 16 x 16, format 43, memory size 8192 and memory type 0.
+Thu Dec 03 2026 10:41:03.846013 [Info] - Created remote Vulkan image 0x41f00000954, dimensions 16 x 16, format 43, memory size 8192 and memory type 0.
+Thu Dec 03 2026 10:41:03.846103 [Info] - Transitioning XrSession from XR_SESSION_STATE_READY to XR_SESSION_STATE_SYNCHRONIZED
+Thu Dec 03 2026 10:41:03.846119 [Info] - Transitioning XrSession from XR_SESSION_STATE_SYNCHRONIZED to XR_SESSION_STATE_VISIBLE
+cycle=1 state=3
+cycle=1 state=4
+cycle=1 frame=2 xrBeginFrame
+cycle=1 frame=3 xrBeginFrame
+cycle=1 frame=4 xrBeginFrame
+Thu Dec 03 2026 10:41:03.860987 [Info] - Transitioning XrSession from XR_SESSION_STATE_VISIBLE to XR_SESSION_STATE_SYNCHRONIZED
+Thu Dec 03 2026 10:41:03.861028 [Info] - Transitioning XrSession from XR_SESSION_STATE_SYNCHRONIZED to XR_SESSION_STATE_STOPPING
+cycle=1 state=3
+cycle=1 state=6
+Thu Dec 03 2026 10:41:03.861058 [Info] - Transitioning XrSession from XR_SESSION_STATE_STOPPING to XR_SESSION_STATE_IDLE
+Thu Dec 03 2026 10:41:03.861073 [Info] - Transitioning XrSession from XR_SESSION_STATE_IDLE to XR_SESSION_STATE_EXITING
+cycle=1 state=1
+cycle=1 state=8
+Thu Dec 03 2026 10:41:03.861272 [Info] - Changing app type from VRApplication_OpenXRScene to VRApplication_OpenXRInstance
+Thu Dec 03 2026 10:41:03.861584 [Info] - Successfully changed app type
+cycle=1 session destroyed frames=4
+Thu Dec 03 2026 10:41:04.046569 [Warning] - Optional vulkan device extension is unavailable: VK_EXT_debug_utils
+vkInstance=0xaaaaaab30c70 vkDevice=0xaaaaaadcbe00 queueFamily=0
+Thu Dec 03 2026 10:41:04.054145 [Info] - Initializing CVulkanVRRenderer
+Thu Dec 03 2026 10:41:04.054265 [Info] - Debug utils: disabled, missing entrypoints
+Thu Dec 03 2026 10:41:04.062025 [Info] - Initialized Vulkan transfer ring buffer, mapped at offset 0x0xffffe8000000.
+Thu Dec 03 2026 10:41:04.062550 [Info] - Supports dmabuf formats + modifiers? - Yes!
+Thu Dec 03 2026 10:41:04.062675 [Info] - Changing app type from VRApplication_OpenXRInstance to VRApplication_OpenXRScene
+Thu Dec 03 2026 10:41:04.063178 [Info] - Successfully changed app type
+Thu Dec 03 2026 10:41:04.063228 [Info] - VR Dashboard executable already running.
+Thu Dec 03 2026 10:41:04.063252 [Info] - Skipping VRMonitor startup because of settings.
+Thu Dec 03 2026 10:41:04.063269 [Info] - Transitioning XrSession from XR_SESSION_STATE_IDLE to XR_SESSION_STATE_IDLE
+Thu Dec 03 2026 10:41:04.063286 [Info] - Transitioning XrSession from XR_SESSION_STATE_IDLE to XR_SESSION_STATE_READY
+Thu Dec 03 2026 10:41:04.063317 [Info] - xrCreateSession: Creating session for system.generated.openxr.openxr reentry repro.openxr-reentry
+cycle=2 session=0xaaaaaaf79c60 created
+cycle=2 state=1
+cycle=2 state=2
+Thu Dec 03 2026 10:41:04.063400 [Error] - No GPU timing Vulkan device in CVRCompositorSharedTextures::BeginGPUTimingCommandBuffer!
+Thu Dec 03 2026 10:41:04.063417 [Error] - No Vulkan command buffer open in CGpuTiming::MarkEvent!
+Thu Dec 03 2026 10:41:04.063432 [Error] - Invalid command buffer in CVRCompositorSharedTextures::FinishOpenCommandBuffer!
+cycle=2 frame=1 xrBeginFrame
+Thu Dec 03 2026 10:41:04.066853 [Error] - ASSERT: "pVulkanDevice->m_pDevice == m_pExportDevice" at /data/src/common/vrcommon/vrrenderer/sharedresource_linux.cpp:1693.
+Thu Dec 03 2026 10:41:04.066894 [Error] - Aborting due to fatal assertion failure.
+
+Thread 1 "openxr-reentry" received signal SIGABRT, Aborted.
+0x0000fffff794c8b4 in ?? () from /usr/lib/libc.so.6
+#0  0x0000fffff794c8b4 in ?? () from /usr/lib/libc.so.6
+#1  0x0000fffff78f85d8 in raise () from /usr/lib/libc.so.6
+#2  0x0000fffff78e2670 in abort () from /usr/lib/libc.so.6
+#3  0x0000fffff74ceb14 in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#4  0x0000fffff72b0ec8 in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#5  0x0000fffff742e778 in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#6  0x0000fffff7236cd4 in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#7  0x0000fffff71cb070 in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#8  0x0000fffff71ea77c in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#9  0x0000fffff71b9f24 in ?? () from /opt/steamvr/bin/linuxarm64/vrclient.so
+#10 0x0000fffff7fa4e88 in xrBeginFrame () from /opt/steamvr/bin/linuxarm64/libopenxr_loader.so
+#11 0x0000aaaaaaaa39ec in run_session (graphics=..., cycle=2) at main.cpp:171
+#12 0x0000aaaaaaaa3d7c in main (argc=1, argv=0xfffffffffb28) at main.cpp:207

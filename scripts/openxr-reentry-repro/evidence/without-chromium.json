@@ -1,0 +1,17 @@
+{
+  "chromiumProcessesBeforeTest": 0,
+  "runs": [
+    {
+      "case": "without-chromium-control",
+      "exitCode": 0,
+      "completed": true,
+      "secondSessionFirstFrame": true
+    },
+    {
+      "case": "without-chromium-crash",
+      "exitCode": -6,
+      "completed": false,
+      "secondSessionFirstFrame": true
+    }
+  ]
+}

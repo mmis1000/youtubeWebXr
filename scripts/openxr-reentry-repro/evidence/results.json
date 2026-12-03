@@ -1,0 +1,101 @@
+{
+  "date": "2026-12-03",
+  "platform": "Steam Frame",
+  "steamOS": "0.5.11",
+  "steamOSBuild": "20261125.6132624",
+  "steamVR": "2.19.5",
+  "openxrHeaders": "1.1.65",
+  "loader": "/opt/steamvr/bin/linuxarm64/libopenxr_loader.so",
+  "runs": [
+    {
+      "case": "reuse-device",
+      "attempt": 1,
+      "exitCode": 0,
+      "seconds": 0.178,
+      "log": "reuse-device-1.log",
+      "secondSessionFirstFrame": true,
+      "completed": true
+    },
+    {
+      "case": "switch-device",
+      "attempt": 1,
+      "exitCode": -6,
+      "seconds": 0.496,
+      "log": "switch-device-1.log",
+      "secondSessionFirstFrame": true,
+      "completed": false
+    },
+    {
+      "case": "reuse-device",
+      "attempt": 2,
+      "exitCode": 0,
+      "seconds": 0.185,
+      "log": "reuse-device-2.log",
+      "secondSessionFirstFrame": true,
+      "completed": true
+    },
+    {
+      "case": "switch-device",
+      "attempt": 2,
+      "exitCode": -6,
+      "seconds": 0.539,
+      "log": "switch-device-2.log",
+      "secondSessionFirstFrame": true,
+      "completed": false
+    },
+    {
+      "case": "reuse-device",
+      "attempt": 3,
+      "exitCode": 0,
+      "seconds": 0.197,
+      "log": "reuse-device-3.log",
+      "secondSessionFirstFrame": true,
+      "completed": true
+    },
+    {
+      "case": "switch-device",
+      "attempt": 3,
+      "exitCode": -6,
+      "seconds": 0.523,
+      "log": "switch-device-3.log",
+      "secondSessionFirstFrame": true,
+      "completed": false
+    },
+    {
+      "case": "reuse-device",
+      "attempt": 4,
+      "exitCode": 0,
+      "seconds": 0.2,
+      "log": "reuse-device-4.log",
+      "secondSessionFirstFrame": true,
+      "completed": true
+    },
+    {
+      "case": "switch-device",
+      "attempt": 4,
+      "exitCode": -6,
+      "seconds": 0.552,
+      "log": "switch-device-4.log",
+      "secondSessionFirstFrame": true,
+      "completed": false
+    },
+    {
+      "case": "reuse-device",
+      "attempt": 5,
+      "exitCode": 0,
+      "seconds": 0.198,
+      "log": "reuse-device-5.log",
+      "secondSessionFirstFrame": true,
+      "completed": true
+    },
+    {
+      "case": "switch-device",
+      "attempt": 5,
+      "exitCode": -6,
+      "seconds": 0.507,
+      "log": "switch-device-5.log",
+      "secondSessionFirstFrame": true,
+      "completed": false
+    }
+  ]
+}
